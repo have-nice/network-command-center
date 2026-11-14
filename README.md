@@ -5,8 +5,8 @@ device, charts latency, maps the network and tells you the moment something
 disconnects — designed to feel like a small version of PRTG or Advanced IP
 Scanner but with your own interface.
 
-Built with Python + PySide6 + SQLite, following the architecture from the
-planning chat (modular engines, background workers, batched database writes).
+Built with Python + PySide6 + SQLite: modular engines, background workers and
+batched database writes keep the interface responsive on busy networks.
 
 ## Features
 
@@ -46,6 +46,19 @@ planning chat (modular engines, background workers, batched database writes).
 - Traceroute, port checks, Wake-on-LAN
 - Device naming, groups, tags, favourites, per-device ping interval, notes
 - CSV and JSON export, CSV/JSON import
+
+## Documentation
+
+![Network Command Center dashboard](docs/images/dashboard.png)
+
+| Guide | Contents |
+| --- | --- |
+| [Documentation home](docs/index.md) | Overview, data locations, known limitations |
+| [User guide](docs/user-guide.md) | Every screen, workflows, tray behaviour, shortcuts |
+| [Configuration](docs/configuration.md) | Settings, defaults, ranges, import/export formats |
+| [Architecture](docs/architecture.md) | Threading model, discovery/monitor pipelines, schema |
+| [Development](docs/development.md) | Setup, tests, screenshots, packaging, extension points |
+| [Troubleshooting](docs/troubleshooting.md) | Diagnostics and fixes for common problems |
 
 ## Quick start
 
@@ -122,6 +135,7 @@ network-command-center/
 │   ├── widgets.py           cards, sparklines, charts, badges
 │   └── theme.py             palette, fonts, stylesheet, app icon
 ├── resources/oui/oui.csv    40k manufacturer prefixes
+├── docs/                    user guide, configuration, architecture, development
 └── tools/                   selftest, GUI smoke test, screenshots, icon + OUI builders
 ```
 
