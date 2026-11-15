@@ -23,6 +23,7 @@ from ui.widgets import Badge, label
 
 NODE_RADIUS = 30.0
 HUB_RADIUS = 34.0
+BRANCH_RADIUS = 27.0
 
 
 class TopologyView(QWidget):
@@ -77,10 +78,10 @@ class TopologyView(QWidget):
     def fit(self) -> None:
         if not self.nodes:
             return
-        left = min(n.x for n in self.nodes) - NODE_RADIUS - 40
-        right = max(n.x for n in self.nodes) + NODE_RADIUS + 40
-        top = min(n.y for n in self.nodes) - NODE_RADIUS - 30
-        bottom = max(n.y for n in self.nodes) + NODE_RADIUS + 70
+        left = min(n.x for n in self.nodes) - 80
+        right = max(n.x for n in self.nodes) + 80
+        top = min(n.y for n in self.nodes) - 55
+        bottom = max(n.y for n in self.nodes) + 90
         width = max(right - left, 1)
         height = max(bottom - top, 1)
         margin = 24
@@ -110,7 +111,13 @@ class TopologyView(QWidget):
         return QPointF(node.x * self._scale + self._offset.x(), node.y * self._scale + self._offset.y())
 
     def _radius(self, node: TopoNode) -> float:
-        return (HUB_RADIUS if node.kind in ("internet", "gateway") else NODE_RADIUS) * self._scale
+        if node.kind in ("internet", "router"):
+            base = HUB_RADIUS
+        elif node.kind in ("segment", "switch"):
+            base = BRANCH_RADIUS
+        else:
+            base = NODE_RADIUS
+        return base * self._scale
 
     def _node_at(self, position: QPointF) -> TopoNode | None:
         for node in reversed(self.nodes):
@@ -167,9 +174,16 @@ class TopologyView(QWidget):
             )
             self.update()
             if node:
+                tip = [node.label, node.sublabel, f"Status: {node.status}"]
+                if node.branch and node.branch not in (node.label, node.sublabel):
+                    tip.append(f"Branch: {node.branch}")
+                if node.is_pc:
+                    tip.append("Type: PC")
+                if node.is_random_mac:
+                    tip.append("MAC: randomised / private")
                 QToolTip.showText(
                     event.globalPosition().toPoint(),
-                    f"{node.label}\n{node.sublabel}\nStatus: {node.status}",
+                    "\n".join(tip),
                     self,
                 )
 
@@ -212,20 +226,11 @@ class TopologyView(QWidget):
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Run a scan to map the network")
             return
 
-        hub = next((n for n in self.nodes if n.kind == "gateway"), None)
+        by_key = {node.key: node for node in self.nodes}
         for node in self.nodes:
-            if node.kind == "device" and hub:
-                self._paint_link(painter, hub, node)
-        internet = next((n for n in self.nodes if n.kind == "internet"), None)
-        if internet and hub:
-            start, end = self._edge_points(
-                self._to_screen(internet),
-                self._to_screen(hub),
-                self._radius(internet),
-                self._radius(hub),
-            )
-            painter.setPen(QPen(theme.qcolor(theme.ACCENT, 120), 2 * max(self._scale, 0.6), Qt.PenStyle.SolidLine))
-            painter.drawLine(start, end)
+            parent = by_key.get(node.parent) if node.parent else None
+            if parent is not None:
+                self._paint_link(painter, parent, node)
 
         for node in self.nodes:
             self._paint_node(painter, node)
@@ -272,32 +277,39 @@ class TopologyView(QWidget):
             QPointF(end.x() - ux * end_radius, end.y() - uy * end_radius),
         )
 
-    def _paint_link(self, painter: QPainter, hub: TopoNode, node: TopoNode) -> None:
+    def _paint_link(self, painter: QPainter, parent: TopoNode, node: TopoNode) -> None:
         start, end = self._edge_points(
-            self._to_screen(hub),
+            self._to_screen(parent),
             self._to_screen(node),
-            self._radius(hub),
+            self._radius(parent),
             self._radius(node),
         )
-        color = theme.status_color(node.status)
-        style = Qt.PenStyle.SolidLine if node.status != "offline" else Qt.PenStyle.DashLine
-        width = max(1.0, 1.6 * self._scale)
-        painter.setPen(QPen(theme.qcolor(color, 90 if node.status == "online" else 60), width, style))
+        if node.kind == "segment":
+            color = theme.MUTED
+            style = Qt.PenStyle.DashLine
+            width = max(1.0, 1.4 * self._scale)
+        elif node.kind in ("router", "switch"):
+            color = theme.ACCENT if node.kind == "router" else theme.VIOLET
+            style = Qt.PenStyle.SolidLine
+            width = max(1.1, 1.8 * self._scale)
+        else:
+            color = theme.status_color(node.status)
+            style = Qt.PenStyle.SolidLine if node.status != "offline" else Qt.PenStyle.DashLine
+            width = max(1.0, 1.6 * self._scale)
+        painter.setPen(QPen(theme.qcolor(color, 110 if node.status == "online" else 70), width, style))
         painter.drawLine(start, end)
 
-        # small pulse dot travelling along links for online nodes
-        if node.status == "online":
+        # small pulse dot travelling along links for online end devices
+        if node.kind == "device" and node.status == "online":
             middle = QPointF((start.x() + end.x()) / 2, (start.y() + end.y()) / 2)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(theme.qcolor(color, 150))
+            painter.setBrush(theme.qcolor(theme.status_color(node.status), 150))
             painter.drawEllipse(middle, 2.0 * max(self._scale, 0.7), 2.0 * max(self._scale, 0.7))
 
     def _paint_node(self, painter: QPainter, node: TopoNode) -> None:
         center = self._to_screen(node)
         radius = self._radius(node)
-        color = theme.qcolor(theme.status_color(node.status))
         selected = self._selected is node
-        hovered = self._hover is node
 
         # glow
         if node.status == "online" and radius > 10:
@@ -309,9 +321,17 @@ class TopologyView(QWidget):
             painter.drawEllipse(center, radius * 2.1, radius * 2.1)
 
         painter.setBrush(theme.qcolor(theme.CARD))
-        pen = QPen(color, max(1.6, 2.2 * self._scale))
-        if node.status == "offline":
-            pen.setStyle(Qt.PenStyle.SolidLine)
+        pen = QPen(theme.qcolor(theme.status_color(node.status)), max(1.6, 2.2 * self._scale))
+        if node.kind == "internet":
+            pen.setColor(theme.qcolor(theme.ACCENT, 235))
+        elif node.kind == "router":
+            pen.setColor(theme.qcolor(theme.ACCENT, 230))
+        elif node.kind == "switch":
+            pen.setColor(theme.qcolor(theme.VIOLET, 230))
+        elif node.kind == "segment":
+            pen.setColor(theme.qcolor(theme.MUTED, 220))
+            pen.setStyle(Qt.PenStyle.DashLine)
+        elif node.status == "offline":
             pen.setColor(theme.qcolor(theme.OFFLINE, 220))
         if selected:
             pen.setWidthF(max(2.4, 3.2 * self._scale))
@@ -320,28 +340,53 @@ class TopologyView(QWidget):
 
         # inner disc
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(theme.qcolor(theme.status_color(node.status), 40))
+        inner_color = theme.MUTED if node.kind == "segment" else theme.status_color(node.status)
+        painter.setBrush(theme.qcolor(inner_color, 40))
         painter.drawEllipse(center, radius * 0.58, radius * 0.58)
 
-        if node.kind == "internet":
-            painter.setFont(theme.icon_font(max(8, 13 * self._scale)))
-            painter.setPen(theme.qcolor(theme.ACCENT))
-            painter.drawText(
-                QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2),
-                Qt.AlignmentFlag.AlignCenter,
-                theme.ICON["globe"],
+        # classification arcs: cyan = PC, violet = randomised MAC
+        if node.is_pc or node.is_random_mac:
+            ring = QRectF(
+                center.x() - radius - 6,
+                center.y() - radius - 6,
+                (radius + 6) * 2,
+                (radius + 6) * 2,
             )
-        elif node.kind == "gateway":
-            painter.setFont(theme.icon_font(max(8, 13 * self._scale)))
-            painter.setPen(theme.qcolor(theme.ACCENT))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            if node.is_pc:
+                arc = QPen(theme.qcolor(theme.PC, 235), max(1.4, 1.8 * self._scale))
+                arc.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(arc)
+                painter.drawArc(ring, 25 * 16, 130 * 16)
+            if node.is_random_mac:
+                arc = QPen(theme.qcolor(theme.RANDOM_MAC, 235), max(1.4, 1.8 * self._scale))
+                arc.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(arc)
+                painter.drawArc(ring, 205 * 16, 130 * 16)
+
+        icon = ""
+        icon_color = theme.MUTED
+        if node.kind == "internet":
+            icon, icon_color = theme.ICON["globe"], theme.ACCENT
+        elif node.kind == "router":
+            icon, icon_color = theme.ICON["wifi"], theme.ACCENT
+        elif node.kind == "switch":
+            icon, icon_color = theme.ICON["route"], theme.VIOLET
+        elif node.kind == "segment":
+            icon, icon_color = theme.ICON["topology"], theme.MUTED
+
+        if icon:
+            painter.setFont(theme.icon_font(max(8, (13 if node.kind in ("internet", "router") else 11) * self._scale)))
+            painter.setPen(theme.qcolor(icon_color))
             painter.drawText(
                 QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2),
                 Qt.AlignmentFlag.AlignCenter,
-                theme.ICON["wifi"],
+                icon,
             )
         else:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(theme.qcolor(theme.status_color(node.status)))
+            dot_color = theme.PC if node.is_pc else theme.status_color(node.status)
+            painter.setBrush(theme.qcolor(dot_color))
             painter.drawEllipse(center, radius * 0.25, radius * 0.25)
 
         if node.favorite:
@@ -371,8 +416,17 @@ class TopologyView(QWidget):
                     QRectF(rect.left() - 4, rect.top(), text_width + 8, height), 4, 4
                 )
 
-            title_color = theme.qcolor(theme.TEXT if node.status != "offline" else theme.MUTED)
-            if node.kind in ("internet", "gateway"):
+            if node.is_pc:
+                title_color = theme.qcolor(theme.PC)
+            elif node.kind == "segment":
+                title_color = theme.qcolor(theme.TEXT_SOFT)
+            elif node.status == "offline" and node.kind == "device":
+                title_color = theme.qcolor(theme.MUTED)
+            else:
+                title_color = theme.qcolor(theme.TEXT)
+            sub_color = theme.qcolor(theme.RANDOM_MAC if node.is_random_mac else theme.DIM)
+
+            if node.kind in ("internet", "router"):
                 # Keep the vertical spine clear: hub labels sit beside the node.
                 left = center.x() + radius + 10
                 title_rect = QRectF(left, center.y() - 16, max_width, 16)
@@ -383,7 +437,7 @@ class TopologyView(QWidget):
                 painter.drawText(title_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title)
                 painter.setFont(mono)
                 plate(sub_rect, mono_metrics.horizontalAdvance(sub), 14)
-                painter.setPen(theme.qcolor(theme.DIM))
+                painter.setPen(sub_color)
                 painter.drawText(sub_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, sub)
             else:
                 title_rect = QRectF(center.x() - max_width / 2, center.y() + radius + 6, max_width, 16)
@@ -409,7 +463,7 @@ class TopologyView(QWidget):
                     4,
                     4,
                 )
-                painter.setPen(theme.qcolor(theme.DIM))
+                painter.setPen(sub_color)
                 painter.drawText(sub_rect, Qt.AlignmentFlag.AlignHCenter, sub)
 
 
@@ -436,7 +490,7 @@ class TopologyPage(QWidget):
         header = QHBoxLayout()
         header.setSpacing(8)
         self.caption = label(
-            "Devices are placed by gateway and grouping. Drag nodes to arrange the map.",
+            "Internet → router → switch / subnet → devices (inferred).",
             "SectionHint",
         )
         header.addWidget(self.caption)
@@ -457,6 +511,23 @@ class TopologyPage(QWidget):
         header.addWidget(tool_button("Fit", lambda: self.view.fit_view()))
         header.addWidget(tool_button("Auto arrange", self._auto_arrange))
         layout.addLayout(header)
+
+        self.class_legend = QLabel(
+            f'<span style="color:{theme.PC}">●</span> PC&nbsp;&nbsp;'
+            f'<span style="color:{theme.RANDOM_MAC}">●</span> Randomised MAC&nbsp;&nbsp;'
+            f'<span style="color:{theme.MUTED}">◇</span> Inferred segment'
+        )
+        self.class_legend.setTextFormat(Qt.TextFormat.RichText)
+        self.class_legend.setStyleSheet(f"color: {theme.MUTED}; font-size: 8.6pt;")
+        self.class_legend.setToolTip(
+            "Cyan marks computers. Violet marks locally administered (random/private) MAC "
+            "addresses. Dashed subnet nodes are inferred because physical switch ports "
+            "are not visible without SNMP/LLDP."
+        )
+        legend_row = QHBoxLayout()
+        legend_row.addStretch(1)
+        legend_row.addWidget(self.class_legend)
+        layout.addLayout(legend_row)
 
         self.view = TopologyView()
         self.view.setObjectName("Card")
@@ -509,11 +580,13 @@ class TopologyPage(QWidget):
             self.controller.gateway_ip,
             statuses,
             width=1100.0,
+            subnet_prefix=self.controller.interface.prefix if self.controller.interface else None,
         )
         self.view.set_nodes(nodes, fit=fit or not self.view.nodes)
-        online = sum(1 for n in nodes if n.status == "online")
-        offline = sum(1 for n in nodes if n.status == "offline")
-        self.legend.setText(f"{len(nodes)} nodes · {online} online · {offline} offline")
+        devices = sum(1 for node in nodes if node.device_id)
+        online = sum(1 for node in nodes if node.status == "online" and node.device_id)
+        offline = sum(1 for node in nodes if node.status == "offline" and node.device_id)
+        self.legend.setText(f"{devices} devices · {online} online · {offline} offline")
 
     def _refresh_live(self) -> None:
         if self.isVisible():
@@ -521,7 +594,7 @@ class TopologyPage(QWidget):
                 if node.device_id:
                     node.status = self.controller.visible_status(node.device_id)
             self.view.update()
-            if self.view._selected and self.view._selected.device_id:
+            if self.view._selected:
                 self._on_selected(self.view._selected)
 
     def _auto_arrange(self) -> None:
@@ -534,8 +607,22 @@ class TopologyPage(QWidget):
         self.controller.save_topology_positions(existing)
 
     def _on_selected(self, node) -> None:
-        if not node or not node.device_id:
+        if not node:
             self.info_card.hide()
+            return
+        if not node.device_id:
+            connected = sum(1 for child in self.view.nodes if child.parent == node.key)
+            self.info_title.setText(node.label)
+            self.info_sub.setText(node.sublabel)
+            kind = {
+                "segment": "Inferred subnet segment",
+                "switch": "Switch / access point",
+                "router": "Router",
+                "internet": "Internet uplink",
+            }.get(node.kind, node.kind.title())
+            self.info_status.setText(f"{kind} · {connected} connected node(s)")
+            self.info_button.hide()
+            self.info_card.show()
             return
         device = self.controller.device(node.device_id)
         if not device:
@@ -544,10 +631,15 @@ class TopologyPage(QWidget):
         self.info_title.setText(device.display_name)
         self.info_sub.setText(device.ip_address or "—")
         parts = [device.manufacturer or "Unknown vendor"]
-        if device.group_name:
-            parts.append(device.group_name)
+        if node.branch:
+            parts.append(node.branch)
+        if device.is_pc:
+            parts.append("PC")
+        if device.is_random_mac:
+            parts.append("Randomised MAC")
         parts.append(self.controller.visible_status(device.id).title())
         self.info_status.setText("  ·  ".join(parts))
+        self.info_button.show()
         self.info_card.show()
 
     def _open_selected(self) -> None:

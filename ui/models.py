@@ -156,7 +156,13 @@ class DeviceTableModel(QAbstractTableModel):
                 if state.loss > threshold:
                     return theme.qcolor(theme.WARN)
             if column == "name":
+                if device.is_pc:
+                    return theme.qcolor(theme.PC)
                 return theme.qcolor(theme.TEXT)
+            if column == "mac":
+                if device.is_random_mac:
+                    return theme.qcolor(theme.RANDOM_MAC)
+                return theme.qcolor(theme.TEXT_SOFT)
             if column == "seen":
                 return theme.qcolor(theme.DIM)
             return theme.qcolor(theme.TEXT_SOFT)
@@ -180,6 +186,10 @@ class DeviceTableModel(QAbstractTableModel):
             ]
             if device.hostname:
                 lines.insert(1, f"Hostname: {device.hostname}")
+            if device.is_random_mac:
+                lines.append("MAC type: randomised / private")
+            if device.is_pc:
+                lines.append("Class: PC")
             if device.group_name:
                 lines.append(f"Group: {device.group_name}")
             if device.tags:

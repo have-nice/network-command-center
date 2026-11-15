@@ -27,6 +27,68 @@ EDITABLE_COLUMNS = {
     "manufacturer",
 }
 
+_PC_HINTS = (
+    "desktop",
+    "laptop",
+    "workstation",
+    "pc-",
+    "-pc",
+    "windows",
+    "win10",
+    "win11",
+    "macbook",
+    "imac",
+    "thinkpad",
+    "probook",
+    "elitebook",
+    "optiplex",
+    "latitude",
+)
+_NON_PC_HINTS = (
+    "iphone",
+    "ipad",
+    "android",
+    "phone",
+    "galaxy",
+    "pixel",
+    "printer",
+    "canon",
+    "epson",
+    "brother",
+    "router",
+    "switch",
+    "camera",
+    "smart-tv",
+    "chromecast",
+)
+
+
+def is_random_mac(mac: str | None) -> bool:
+    """True when the locally administered bit is set (private/random MAC)."""
+    if not mac:
+        return False
+    cleaned = "".join(ch for ch in mac if ch in "0123456789abcdefABCDEF")
+    if len(cleaned) != 12:
+        return False
+    try:
+        return bool(int(cleaned[:2], 16) & 0x02)
+    except ValueError:
+        return False
+
+
+def is_pc_device(
+    device_type: str | None, hostname: str | None, manufacturer: str | None = None
+) -> bool:
+    """Best-effort PC detection used only for colour coding."""
+    if (device_type or "").strip().lower() in ("computer", "laptop", "desktop"):
+        return True
+    text = f"{hostname or ''} {manufacturer or ''}".strip().lower()
+    if not text:
+        return False
+    if any(hint in text for hint in _NON_PC_HINTS):
+        return False
+    return any(hint in text for hint in _PC_HINTS)
+
 
 @dataclass
 class Device:
@@ -58,6 +120,14 @@ class Device:
         if self.label and (self.hostname or self.ip_address):
             return self.hostname or self.ip_address or ""
         return self.ip_address or ""
+
+    @property
+    def is_random_mac(self) -> bool:
+        return is_random_mac(self.mac_address)
+
+    @property
+    def is_pc(self) -> bool:
+        return is_pc_device(self.device_type, self.hostname, self.manufacturer)
 
     @classmethod
     def from_row(cls, row: Any) -> "Device":
@@ -205,6 +275,11 @@ class DeviceRepository:
 
     def delete(self, device_id: int) -> None:
         self.db.execute("DELETE FROM devices WHERE id = ?", (device_id,))
+
+    def delete_all(self) -> int:
+        """Remove every device; ping history and alerts cascade with them."""
+        cur = self.db.execute("DELETE FROM devices")
+        return max(cur.rowcount, 0)
 
     def groups(self) -> list[str]:
         rows = self.db.query(

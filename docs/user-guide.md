@@ -130,32 +130,42 @@ about it.
 
 - **Latency history** — switch between the last 15 minutes, 1 hour and
   24 hours. The dashed line marks the high-latency threshold. Summary stats
-  show average latency, packet loss and 24-hour uptime.
-- **Identity** — IP, MAC, hostname, manufacturer, first seen, last seen and
-  current status.
+  show average latency, packet loss and 24-hour online uptime **in hours**
+  (estimated from successful probes).
+- **Identity** — IP, MAC, MAC type (hardware or randomised), device name,
+  manufacturer, first seen, last seen and current status.
 - **Organise** — edit the display name, type, group, tags, per-device ping
   interval (0 = use the global setting), monitoring state and free-form notes.
   **Save** applies changes, **Revert** restores the stored values.
-- **Actions** — Ping, Wake, Traceroute and Ports run without blocking the UI;
-  output appears in **Tool output** below the chart.
+- **Actions** — Ping, Resolve name, Wake, Traceroute and Ports run without
+  blocking the UI; output appears in **Tool output** below the chart.
+  **Resolve name** retries reverse DNS, NetBIOS, mDNS and SNMP `sysName`.
 - The star button in the dialog header toggles favourite status.
 
 ## Topology
 
 ![Topology](images/topology.png)
 
-The map draws an inferred logical layout: **Internet → gateway → devices**.
-It is not a physical switch-port diagram.
+The map draws an inferred hierarchy: **Internet → routers → switches / subnet
+branches → end devices**. It is not a physical switch-port diagram.
 
+- Routers are the gateway plus any additional device that looks like a router.
+- Each subnet becomes a branch. If a switch or access point is identified in
+  that subnet it becomes the branch node; otherwise a dashed segment node is
+  shown. Devices are grouped under their branch.
 - Nodes are coloured by status; offline links are dashed.
+- **Cyan** device names/rings mark computers. **Violet** MAC text/arcs mark
+  randomised (locally administered) MAC addresses.
 - **Drag** a node to reposition it; positions are saved automatically.
 - **Scroll** to zoom, drag the background to pan.
-- Click a node to select it and open details.
+- Click a node to select it and open details. Selecting a segment node shows
+  how many devices it contains.
 - **Fit** re-enables automatic fitting, which also applies on window resize.
-- **Reset layout** clears saved positions and returns to the automatic layout.
+- **Auto arrange** clears saved positions and returns to the automatic layout.
 
-Devices are placed on a ring around the gateway; a device whose IP matches the
-default gateway is drawn as the hub.
+Because switch-port tables are not visible without SNMP/LLDP, the branch
+structure is a best-effort inference from subnet, device type, vendor and
+hostname.
 
 ## Alerts & events
 
@@ -233,9 +243,11 @@ Left-click or double-click the icon restores the window. The first time you
 close the window, a one-time notification explains that the app is still
 running.
 
-Desktop notifications are raised for new devices, reconnects, offline events,
-high latency, packet loss and health changes, subject to the notification and
-quiet-hours settings.
+Desktop notifications are raised for new devices, high latency, packet loss
+and health changes, subject to the notification and quiet-hours settings.
+Disconnects and reconnects are still written to **Alerts & events** but do not
+open a desktop popup. Notifications are also suppressed for the first seconds
+after launch so a scan cannot produce a burst of balloons.
 
 ## Keyboard shortcuts
 
@@ -261,8 +273,9 @@ quiet-hours settings.
 
 The database uses SQLite in WAL mode. Settings → **Open data folder** opens
 the directory; **Clear monitoring history** deletes measurements but keeps
-devices; deleting `network.db` while the app is closed gives a completely
-clean slate.
+devices; **Clear device list** removes devices, measurements and alert history
+and offers to start a fresh scan. Deleting `network.db` while the app is
+closed gives a completely clean slate.
 
 ## Limitations to keep in mind
 
@@ -273,11 +286,13 @@ clean slate.
   ARP; its latency column shows `—` because ARP does not measure round-trip
   time.
 - Manufacturer names come from MAC prefixes; randomised MACs are labelled
-  **Private (random MAC)**.
+  **Private (random MAC)** and highlighted in violet.
+- Device names are best effort: reverse DNS, NetBIOS, mDNS and SNMP `sysName`.
+  A host may expose none of them, in which case the IP remains the name.
 - The first minute of chart data is sparse because samples are flushed to
   SQLite every five seconds.
-- Topology is inferred from the gateway relationship, not from switch port
-  tables.
+- Topology branches are inferred from subnets and device hints, not from
+  switch port tables.
 - Wake-on-LAN depends on target hardware configuration.
 
 For fixes and diagnostics, continue with [Troubleshooting](troubleshooting.md).

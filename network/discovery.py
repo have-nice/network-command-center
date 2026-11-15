@@ -10,9 +10,9 @@ from typing import Callable, Iterable
 from config import DISCOVERY_WORKERS, PING_TIMEOUT_MS
 
 from .arp import arp_cache, mac_for_ip, normalize_mac
-from .hostname import reverse
 from .icmp import ping
 from .interfaces import InterfaceInfo
+from .names import resolve_name
 from .vendor import lookup
 
 ProgressCallback = Callable[[int, int, str], None]
@@ -35,11 +35,11 @@ class ScanReport:
 
 
 # Imported lazily to avoid a circular import at module load time.
-from database.repositories import DiscoveredDevice  # noqa: E402  (intentional)
+from database.repositories import DiscoveredDevice, guess_device_type  # noqa: E402  (intentional)
 
 
-def _resolve(ip: str) -> str | None:
-    return reverse(ip)
+def _resolve(ip: str, hint: str = "") -> str | None:
+    return resolve_name(ip, hint)
 
 
 def sweep(
@@ -147,11 +147,21 @@ def sweep(
     report.icmp_hits = len(icmp_only)
 
     names: dict[str, str | None] = {}
+    vendors = {
+        ip: (lookup(macs[ip]) if macs.get(ip) else "Unknown") for ip in responded
+    }
     if resolve_names and responded and not cancelled():
         if progress:
-            progress(total, total, "Resolving hostnames")
+            progress(total, total, "Resolving device names")
         with ThreadPoolExecutor(max_workers=min(24, len(responded))) as pool:
-            futures = {pool.submit(_resolve, ip): ip for ip in responded}
+            futures = {
+                pool.submit(
+                    _resolve,
+                    ip,
+                    f"{vendors.get(ip, '')} {guess_device_type(vendors.get(ip), None)}",
+                ): ip
+                for ip in responded
+            }
             for future in as_completed(futures):
                 ip = futures[future]
                 try:
@@ -171,7 +181,7 @@ def sweep(
             DiscoveredDevice(
                 ip=ip,
                 mac=mac,
-                vendor=lookup(mac) if mac else "Unknown",
+                vendor=vendors.get(ip, "Unknown"),
                 hostname=names.get(ip),
                 latency=latencies.get(ip),
                 responded=True,

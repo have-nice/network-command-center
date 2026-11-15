@@ -33,7 +33,7 @@ flowchart TD
         A[arp.py<br/>SendARP · cache]
         DS[discovery.py<br/>sweep pipeline]
         IF[interfaces.py<br/>adapters · targets]
-        V[vendor.py · hostname.py]
+        V[vendor.py · hostname.py · names.py]
         TL[tools.py<br/>WoL · trace · ports]
     end
 
@@ -60,7 +60,7 @@ flowchart TD
 | `ui/` | Widgets, pages, models, painting, theme. No network calls. |
 | `core/` | `Controller` (state and signal hub), health scoring, topology layout. |
 | `services/` | Thread wrappers: continuous monitor, discovery sweep, generic background functions. |
-| `network/` | Win32 ICMP/ARP bindings, discovery pipeline, adapter discovery, vendor/hostname lookup, operational tools. |
+| `network/` | Win32 ICMP/ARP bindings, discovery pipeline, adapter discovery, vendor/hostname/NetBIOS/mDNS/SNMP lookup, operational tools. |
 | `database/` | SQLite schema, thread-safe connection, repositories, settings, pruning. |
 
 ## Threading model
@@ -123,8 +123,9 @@ sparse during the first minute.
    that did not answer the active sweep.
 4. **ICMP probe** — ping every ARP hit to collect latency and catch routed
    hosts that do not appear in ARP.
-5. **Reverse DNS** — resolve hostnames with a time budget, then look up the
-   OUI prefix in the bundled IEEE table.
+5. **Resolve names** — try NetBIOS, reverse DNS and mDNS with a time budget,
+   plus SNMP `sysName` for printers/network gear, then look up the OUI prefix
+   in the bundled IEEE table.
 6. **Report** — return `ScanReport(devices, duration, method, arp_hits,
    icmp_hits, cancelled, error)`.
 
@@ -169,7 +170,8 @@ flowchart LR
 - A device is only marked offline after `offline_threshold` consecutive
   failures, preventing a single dropped packet from generating an alert.
 - Status transitions are emitted as `StatusUpdate`; the controller converts
-  them into alerts, tray notifications and health recalculations.
+  them into alert-history entries and health recalculations. Only new-device
+  and network-quality events also request a desktop notification.
 - Manual **Ping now** goes through `Controller.ping_once()` and does not alter
   the monitoring cadence.
 
@@ -220,16 +222,23 @@ finding over listing every device individually.
 
 ## Topology layout
 
-`core/topology.py::build_nodes()` produces a deterministic logical diagram:
+`core/topology.py::build_nodes()` produces a deterministic inferred hierarchy:
 
 1. An **Internet** node at the top centre.
-2. The **gateway** below it, matched by the adapter's default gateway IP.
-3. Devices on concentric rows/ring around the gateway.
+2. **Routers** below it: the gateway matched by the adapter's default gateway
+   IP, plus any additional device classified as a router.
+3. **Branches** below each router: an identifiable switch/access point, or a
+   dashed synthetic subnet node. Devices are grouped by subnet (`/24` unless
+   the adapter prefix is known).
+4. **End devices** below their branch.
 
-`ui/topology.py` paints the map by hand (no graphing dependency), supports
-zoom, pan and node dragging, trims link lines at node outlines, and persists
-positions as JSON in the `topology_positions` setting. Automatic fitting is
-enabled until the user pans, zooms or drags; the **Fit** button restores it.
+Every node carries a `parent` key, so the painter draws the actual parent/child
+links instead of a single gateway hub. PC and randomised-MAC flags travel with
+the node for the cyan/violet styling. `ui/topology.py` paints the map by hand
+(no graphing dependency), supports zoom, pan and node dragging, trims link
+lines at node outlines, and persists positions as JSON in the
+`topology_positions` setting. Automatic fitting is enabled until the user pans,
+zooms or drags; the **Fit** button restores it.
 
 ## Database schema
 

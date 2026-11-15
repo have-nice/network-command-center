@@ -50,13 +50,15 @@ addresses.
 | **Show desktop notifications** | on | Master switch for tray balloons. |
 | **Play a sound with notifications** | on | Plays the system notification sound. |
 | **Notify when a new device appears** | on | Fires on first discovery of a device. |
-| **Notify when a device reconnects** | on | Fires when an offline device returns. |
 | **Notify about high latency and packet loss** | off | Opt-in to noisy-but-useful performance alerts. |
 | **Quiet hours** | off | Suppresses notification display during the window. |
 | **Quiet start / end** | `23:00` / `07:00` | Window boundaries; supports windows that cross midnight. |
 
 Alerts are still recorded in the event history during quiet hours — only the
-desktop notification is suppressed.
+desktop notification is suppressed. Disconnect/reconnect events are recorded
+but never open a popup. The first 12 seconds after launch are notification
+silent, which prevents a burst of balloons while discovery and monitoring
+settle.
 
 ## Data
 
@@ -68,6 +70,7 @@ desktop notification is suppressed.
 | **Import devices** | — | `.csv` / `.json` | Adds new devices and merges existing ones by MAC (or `ip:` identity). |
 | **Prune old history** | — | — | Forces the retention job immediately. |
 | **Clear monitoring history** | — | — | Deletes all `ping_history` rows; devices and alerts remain. |
+| **Clear device list** | — | — | Deletes devices, their measurements and alert history; optionally starts a fresh scan. |
 | **Open data folder** | — | — | Opens `%APPDATA%\NetworkCommandCenter`. |
 
 ### Export formats

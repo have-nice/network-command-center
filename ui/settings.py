@@ -159,16 +159,22 @@ class SettingsPage(QWidget):
         self.notifications = QCheckBox("Show desktop notifications")
         self.sound = QCheckBox("Play a sound with notifications")
         self.notify_new = QCheckBox("Notify when a new device appears")
-        self.notify_reconnect = QCheckBox("Notify when a device reconnects")
         self.notify_latency = QCheckBox("Notify about high latency and packet loss")
         for box in (
             self.notifications,
             self.sound,
             self.notify_new,
-            self.notify_reconnect,
             self.notify_latency,
         ):
             notify_grid.addWidget(box)
+
+        notify_hint = label(
+            "Disconnects and reconnects are still recorded in Alerts & events, but "
+            "they no longer open a desktop popup.",
+            "SectionHint",
+        )
+        notify_hint.setWordWrap(True)
+        notify_grid.addWidget(notify_hint)
 
         quiet_row = QHBoxLayout()
         quiet_row.setSpacing(8)
@@ -230,6 +236,19 @@ class SettingsPage(QWidget):
             maintenance.addWidget(button)
         maintenance.addStretch(1)
         data_grid.addLayout(maintenance)
+
+        clear_row = QHBoxLayout()
+        clear_row.setSpacing(8)
+        clear_devices = QPushButton("Clear device list…")
+        clear_devices.setObjectName("Danger")
+        clear_devices.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear_devices.clicked.connect(self._clear_devices)
+        clear_row.addWidget(clear_devices)
+        clear_row.addWidget(
+            label("Remove every device and start over with a fresh scan.", "SectionHint")
+        )
+        clear_row.addStretch(1)
+        data_grid.addLayout(clear_row)
         data_card.body().addLayout(data_grid)
         layout.addWidget(data_card)
 
@@ -324,7 +343,6 @@ class SettingsPage(QWidget):
         self.notifications.setChecked(settings.get("notifications", "1") == "1")
         self.sound.setChecked(settings.get("sound", "1") == "1")
         self.notify_new.setChecked(settings.get("notify_new_device", "1") == "1")
-        self.notify_reconnect.setChecked(settings.get("notify_reconnect", "1") == "1")
         self.notify_latency.setChecked(settings.get("notify_latency", "0") == "1")
         self.quiet_hours.setChecked(settings.get("quiet_hours", "0") == "1")
         self.quiet_start.setTime(QTime.fromString(settings.get("quiet_start", "23:00"), "HH:mm"))
@@ -361,7 +379,6 @@ class SettingsPage(QWidget):
             "notifications": 1 if self.notifications.isChecked() else 0,
             "sound": 1 if self.sound.isChecked() else 0,
             "notify_new_device": 1 if self.notify_new.isChecked() else 0,
-            "notify_reconnect": 1 if self.notify_reconnect.isChecked() else 0,
             "notify_latency": 1 if self.notify_latency.isChecked() else 0,
             "quiet_hours": 1 if self.quiet_hours.isChecked() else 0,
             "quiet_start": self.quiet_start.time().toString("HH:mm"),
@@ -431,6 +448,31 @@ class SettingsPage(QWidget):
         )
         if answer == QMessageBox.StandardButton.Yes:
             self.controller.clear_history()
+
+    def _clear_devices(self) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle("Clear device list")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText("Remove every discovered device?")
+        box.setInformativeText(
+            "Device details, ping history and alert history will be deleted. "
+            "This cannot be undone."
+        )
+        clear_scan = box.addButton("Clear and rescan", QMessageBox.ButtonRole.AcceptRole)
+        clear_only = box.addButton("Clear only", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked not in (clear_scan, clear_only):
+            return
+        removed = self.controller.clear_devices()
+        self._refresh_about()
+        if clicked is clear_scan:
+            self.controller.scan(manual=True)
+        self.controller.emit_activity(
+            f"Cleared {removed} devices" + (" — scanning now" if clicked is clear_scan else "")
+        )
 
     def _open_data_folder(self) -> None:
         try:

@@ -78,6 +78,17 @@ class DevicesPage(QWidget):
 
         self.favorites_only = QCheckBox("Favorites")
         toolbar.addWidget(self.favorites_only)
+
+        self.class_legend = QLabel(
+            f'<span style="color:{theme.PC}">●</span> PC&nbsp;&nbsp;'
+            f'<span style="color:{theme.RANDOM_MAC}">●</span> Randomised MAC'
+        )
+        self.class_legend.setTextFormat(Qt.TextFormat.RichText)
+        self.class_legend.setStyleSheet(f"color: {theme.MUTED}; font-size: 8.6pt; padding-left: 6px;")
+        self.class_legend.setToolTip(
+            "Cyan device names are computers. Violet MAC addresses are locally "
+            "administered (random/private) addresses."
+        )
         toolbar.addStretch(1)
 
         self.count_label = QLabel("0 devices")
@@ -91,6 +102,12 @@ class DevicesPage(QWidget):
         toolbar.addWidget(ping_button)
 
         layout.addLayout(toolbar)
+
+        legend_row = QHBoxLayout()
+        legend_row.setContentsMargins(0, 0, 0, 0)
+        legend_row.addStretch(1)
+        legend_row.addWidget(self.class_legend)
+        layout.addLayout(legend_row)
 
         self.table = QTableView()
         self.model = DeviceTableModel(self.controller, self)

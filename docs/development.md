@@ -58,6 +58,7 @@ network-command-center/
 │   ├── interfaces.py          adapters, gateways, target parsing
 │   ├── vendor.py              IEEE OUI lookup
 │   ├── hostname.py            reverse DNS with a budget
+│   ├── names.py               NetBIOS / mDNS / SNMP name resolution
 │   └── tools.py               Wake-on-LAN, traceroute, port checks
 ├── services/
 │   ├── monitor_service.py     scheduler + probe pool + batch writer

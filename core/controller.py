@@ -32,7 +32,6 @@ from database.repositories import (
     guess_device_type,
 )
 from network.discovery import ScanReport
-from network.hostname import reverse
 from network.icmp import ping
 from network.interfaces import (
     InterfaceInfo,
@@ -41,6 +40,7 @@ from network.interfaces import (
     parse_targets,
     primary_interface,
 )
+from network.names import resolve_name
 from network.tools import wake_on_lan
 from network.vendor import lookup as vendor_lookup
 from services.discovery_service import DiscoveryWorker
@@ -255,6 +255,24 @@ class Controller(QObject):
             self.refresh_health()
         return removed
 
+    def clear_devices(self) -> int:
+        """Remove every device and its history so the next scan starts fresh."""
+        removed = self.devices_repo.delete_all()
+        self.alert_repo.clear()
+        self.devices.clear()
+        self.runtime.clear()
+        self._latency_streak.clear()
+        self._loss_streak.clear()
+        self._last_alert.clear()
+        self._first_scan = True
+        self.save_topology_positions({})
+        self.sync_monitor_devices()
+        self._reload_alerts()
+        self.refresh_health()
+        self.devices_changed.emit()
+        self.emit_activity(f"Cleared {removed} devices — ready for a fresh scan")
+        return removed
+
     def sync_monitor_devices(self) -> None:
         if not self._monitor:
             return
@@ -393,11 +411,6 @@ class Controller(QObject):
                     + (f" ({device.ip_address})" if device.ip_address else "")
                     + (f" — {update.note}" if update.note else ""),
                 )
-                self.notify.emit(
-                    "Device disconnected",
-                    f"{device.display_name} · {device.ip_address or ''}".strip(" ·"),
-                    severity,
-                )
             elif update.status == ONLINE and previous == OFFLINE:
                 if self.settings.get("notify_reconnect", "1") == "1":
                     self.add_alert(
@@ -406,11 +419,6 @@ class Controller(QObject):
                         "info",
                         f"{device.display_name} reconnected"
                         + (f" ({device.ip_address})" if device.ip_address else ""),
-                    )
-                    self.notify.emit(
-                        "Device reconnected",
-                        f"{device.display_name} · {device.ip_address or ''}".strip(" ·"),
-                        "info",
                     )
             self.device_status.emit(update)
 
@@ -641,12 +649,16 @@ class Controller(QObject):
 
         def apply(name: str | None) -> None:
             if name:
-                self.update_device(device_id, hostname=name)
+                fields: dict[str, Any] = {"hostname": name}
+                if (device.device_type or "Unknown") == "Unknown":
+                    fields["device_type"] = guess_device_type(device.manufacturer, name)
+                self.update_device(device_id, **fields)
                 self.emit_activity(f"Resolved {device.ip_address} to {name}")
             else:
-                self.emit_activity(f"No hostname found for {device.ip_address}")
+                self.emit_activity(f"No device name found for {device.ip_address}")
 
-        worker = FunctionWorker(reverse, device.ip_address)
+        hint = f"{device.manufacturer or ''} {device.device_type or ''}"
+        worker = FunctionWorker(resolve_name, device.ip_address, hint, use_cache=False)
         worker.done.connect(apply)
         worker.finished.connect(lambda: self._cleanup_task(worker))
         self._tasks.append(worker)

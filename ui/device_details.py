@@ -125,6 +125,9 @@ class DeviceDetailsDialog(QDialog):
         self.stat_avg = self._stat("Average", "—")
         self.stat_loss = self._stat("Packet loss", "—")
         self.stat_uptime = self._stat("Uptime (24h)", "—")
+        self.stat_uptime.setToolTip(
+            "Online time estimated from successful probes over the last 24 hours."
+        )
         for widget in (self.stat_avg, self.stat_loss, self.stat_uptime):
             stats_row.addWidget(widget)
         left.addLayout(stats_row)
@@ -153,8 +156,9 @@ class DeviceDetailsDialog(QDialog):
         info.setVerticalSpacing(8)
         self.info_ip = self._info_row(info, "IP address")
         self.info_mac = self._info_row(info, "MAC address")
+        self.info_mac_type = self._info_row(info, "MAC type")
         self.info_vendor = self._info_row(info, "Manufacturer")
-        self.info_hostname = self._info_row(info, "Hostname")
+        self.info_hostname = self._info_row(info, "Device name")
         self.info_first = self._info_row(info, "First seen")
         self.info_last = self._info_row(info, "Last seen")
         self.info_seen_note = self._info_row(info, "Status")
@@ -224,13 +228,15 @@ class DeviceDetailsDialog(QDialog):
         tool_row.setSpacing(6)
         ping_button = QPushButton("Ping")
         ping_button.clicked.connect(self._ping)
+        name_button = QPushButton("Resolve name")
+        name_button.clicked.connect(self._resolve_name)
         wake_button = QPushButton("Wake")
         wake_button.clicked.connect(self._wake)
         route_button = QPushButton("Traceroute")
         route_button.clicked.connect(self._traceroute)
         ports_button = QPushButton("Ports")
         ports_button.clicked.connect(self._ports)
-        for button in (ping_button, wake_button, route_button, ports_button):
+        for button in (ping_button, name_button, wake_button, route_button, ports_button):
             button.setObjectName("Ghost")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             tool_row.addWidget(button)
@@ -289,6 +295,11 @@ class DeviceDetailsDialog(QDialog):
 
         self.info_ip.setText(device.ip_address or "—")
         self.info_mac.setText(device.mac_address or "—")
+        self.info_mac_type.setText(
+            "Randomised / private" if device.is_random_mac else (
+                "Hardware address" if device.mac_address else "—"
+            )
+        )
         self.info_vendor.setText(device.manufacturer or "—")
         self.info_hostname.setText(device.hostname or "—")
         self.info_first.setText(_format_time(device.first_seen))
@@ -318,6 +329,22 @@ class DeviceDetailsDialog(QDialog):
             )
         )
         self.info_last.setText(humanize_age((state.last_seen if state else None) or device.last_seen))
+        self.name_label.setStyleSheet(f"color: {theme.PC};" if device.is_pc else "")
+        self.info_hostname.setStyleSheet(
+            f"color: {theme.PC}; font-size: 8.9pt;"
+            if device.is_pc
+            else f"color: {theme.TEXT_SOFT}; font-size: 8.9pt;"
+        )
+        self.info_mac.setStyleSheet(
+            f"color: {theme.RANDOM_MAC}; font-size: 8.9pt;"
+            if device.is_random_mac
+            else f"color: {theme.TEXT_SOFT}; font-size: 8.9pt;"
+        )
+        self.info_mac_type.setStyleSheet(
+            f"color: {theme.RANDOM_MAC}; font-size: 8.9pt;"
+            if device.is_random_mac
+            else f"color: {theme.TEXT_SOFT}; font-size: 8.9pt;"
+        )
         self.favorite_button.setText(
             theme.ICON["star_filled"] if device.favorite else theme.ICON["star"]
         )
@@ -331,9 +358,15 @@ class DeviceDetailsDialog(QDialog):
             self.device_id, time.time() - 86400
         )
         if sent:
+            interval = max(
+                1,
+                int(device.ping_interval or self.controller.settings.get("ping_interval", 2) or 2),
+            )
+            hours = min(24.0, ok * interval / 3600.0)
+            uptime = "<0.1 h" if ok and hours < 0.05 else f"{hours:.1f} h"
             self.stat_avg._value.setText(f"{avg:.0f} ms" if avg else "—")  # type: ignore[attr-defined]
             self.stat_loss._value.setText(f"{loss:.1f}%")  # type: ignore[attr-defined]
-            self.stat_uptime._value.setText(f"{100.0 * ok / sent:.1f}%")  # type: ignore[attr-defined]
+            self.stat_uptime._value.setText(uptime)  # type: ignore[attr-defined]
         else:
             self.stat_avg._value.setText("—")  # type: ignore[attr-defined]
             self.stat_loss._value.setText("—")  # type: ignore[attr-defined]
@@ -370,6 +403,9 @@ class DeviceDetailsDialog(QDialog):
 
     def _ping(self) -> None:
         self.controller.ping_once(self.device_id)
+
+    def _resolve_name(self) -> None:
+        self.controller.refresh_hostname(self.device_id)
 
     def _wake(self) -> None:
         self.controller.wake_device(self.device_id)

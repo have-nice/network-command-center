@@ -32,8 +32,8 @@ of PRTG or Advanced IP Scanner.
 ## What it does
 
 - **Discovers** the LAN with an ARP sweep (fast, admin-free), falls back to
-  ICMP for routed subnets, then adds reverse-DNS hostnames and IEEE OUI
-  manufacturer names.
+  ICMP for routed subnets, then resolves names through reverse DNS, NetBIOS,
+  mDNS and SNMP `sysName`, plus IEEE OUI manufacturer names.
 - **Monitors** every device on its own cadence with a bounded thread pool.
   ICMP failures are re-checked over TCP and ARP before a device is declared
   offline, so ICMP-blocking smart-home gear does not flap.
@@ -74,8 +74,9 @@ manufacturer and live latency.
 
 - ARP discovery only reaches the local Layer 2 segment. Routed subnets need
   ICMP cooperation or an explicit extra subnet in Settings.
-- The topology is **inferred** (Internet → gateway → devices), not a physical
-  switch-port map. Physical accuracy would require SNMP/LLDP.
+- The topology is **inferred** (Internet → routers → switch/subnet branches →
+  devices), not a physical switch-port map. Physical accuracy would require
+  SNMP/LLDP.
 - Devices that block ICMP are monitored over ARP and show `—` for latency
   while their online/offline status remains accurate.
 - Charts are sparse during the first minute because ping results are written

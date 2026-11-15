@@ -131,11 +131,15 @@ If latency is missing for a device that should answer ICMP:
 Check, in order:
 
 1. **Settings → Notifications → Show desktop notifications** is on.
-2. The event type is enabled (new device, reconnect, latency/loss).
+2. The event type is enabled (new device or latency/loss).
 3. **Quiet hours** is off, or the current time is outside the window.
 4. Windows **Focus Assist / Do Not Disturb** is not suppressing notifications.
 5. The app is still running in the tray (closing the window does not quit).
 6. The event was actually generated — check the **Alerts & events** page.
+
+Disconnect and reconnect events are deliberately silent (they stay in the
+event history), and notifications are muted for the first 12 seconds after
+launch to avoid a startup burst.
 
 Notifications use the Windows tray balloon API. On Windows 11 they appear in
 the notification centre; check its history if the popup was missed.
@@ -231,11 +235,13 @@ are configured.
 ## Topology nodes overlap or disappear
 
 - Click **Fit** to re-enable automatic fitting.
-- **Reset layout** clears saved drag positions.
-- Very large device counts are placed on rings; zoom out or use the device
-  table instead.
-- The map is logical, not physical: a device connected through a switch still
-  appears as a child of the gateway.
+- **Auto arrange** clears saved drag positions.
+- Very large device counts are split across branches and shelves; zoom out or
+  use the device table instead.
+- The map is logical, not physical. Switches/access points are identified from
+  type/vendor/hostname hints; otherwise each subnet gets a dashed branch node.
+  A device may therefore appear under a subnet branch instead of under the
+  gateway.
 
 ## Settings do not stick
 

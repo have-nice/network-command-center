@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
@@ -82,6 +83,9 @@ class MainWindow(QMainWindow):
         self.controller = controller
         self._tray_hint_shown = False
         self._scanning = False
+        # Discovery/monitoring settle in the first seconds; suppress the burst
+        # of tray balloons that would otherwise appear on every launch.
+        self._notify_ready_at = time.monotonic() + 12.0
         self._settings = QSettings("NetworkCommandCenter", "NCC")
         self.setWindowTitle(config.APP_NAME)
         self.setWindowIcon(theme.make_app_icon())
@@ -440,6 +444,8 @@ class MainWindow(QMainWindow):
         self.activateWindow()
 
     def _on_notify(self, title: str, message: str, severity: str) -> None:
+        if time.monotonic() < self._notify_ready_at:
+            return
         if self.controller.settings.get("notifications", "1") != "1":
             return
         if self.controller.quiet_now():

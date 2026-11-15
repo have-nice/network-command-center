@@ -14,9 +14,11 @@ batched database writes keep the interface responsive on busy networks.
 - ARP sweep of the local subnet using the Windows `SendARP` API — **no
   administrator rights and no Npcap required**
 - Falls back to ICMP sweeping for hosts on routed subnets
-- Reverse DNS hostnames, IEEE OUI manufacturer lookup (40k prefixes bundled)
+- Reverse DNS, NetBIOS computer names, mDNS phone names and SNMP `sysName`
+  for printers/network gear, plus IEEE OUI manufacturer lookup (40k prefixes bundled)
 - Extra subnets / custom ranges (`192.168.1.0/24`, `10.0.0.5-60`, single IPs)
 - Periodic automatic rescans; new devices are announced
+- Settings → **Clear device list** removes devices and history for a fresh scan
 
 **Monitoring**
 - Continuous per-device pinging with configurable interval
@@ -33,18 +35,23 @@ batched database writes keep the interface responsive on busy networks.
 - Device history retained for 30 days by default, pruned automatically
 
 **Topology**
-- Interactive logical map: Internet → gateway → devices
+- Interactive inferred map: Internet → router → switch / subnet branch → devices
+- A branch is an identifiable switch/access point or a dashed synthetic subnet node
 - Zoom, pan, drag nodes (positions are remembered), click for details
-- Colour-coded state, offline links dashed, clear "inferred, not physical" note
+- Colour-coded state, PC names in cyan, randomised MACs in violet
+- Offline links dashed; clear "inferred, not physical" note
 
 **Alerts**
 - Tray notifications with sound, severity levels, quiet hours
 - Offline / reconnect / new device / high latency / packet loss events
+- Disconnects and reconnects stay in the event history without opening a popup
+- Desktop popups are suppressed for the first seconds after launch
 - Acknowledge individually or all, full event history
 
 **Operations**
 - Traceroute, port checks, Wake-on-LAN
 - Device naming, groups, tags, favourites, per-device ping interval, notes
+- Device details show 24-hour online uptime in hours, not a percentage
 - CSV and JSON export, CSV/JSON import
 
 ## Documentation
@@ -95,7 +102,8 @@ the tray menu or `Ctrl+Q`.
 | OUI table | `resources/oui/oui.csv` |
 
 The database is SQLite (WAL mode). Delete `network.db` for a clean slate, or
-use Settings → Clear monitoring history.
+use Settings → **Clear device list** (devices, ping history and alerts) followed
+by a fresh scan.
 
 ## Project layout
 
@@ -117,6 +125,7 @@ network-command-center/
 │   ├── interfaces.py        adapters, gateways, subnet/target parsing
 │   ├── vendor.py            IEEE OUI manufacturer lookup
 │   ├── hostname.py          reverse DNS with a time budget
+│   ├── names.py             NetBIOS / mDNS / SNMP name resolution
 │   └── tools.py             Wake-on-LAN, traceroute, port checks
 ├── services/
 │   ├── monitor_service.py   QThread scheduler + probe pool + batch writer
@@ -142,7 +151,7 @@ network-command-center/
 ## How it works
 
 ```
-Interface detected ─► Discovery sweep (ARP/ICMP/DNS/OUI)
+Interface detected ─► Discovery sweep (ARP/ICMP/DNS/NetBIOS/mDNS/OUI)
                         │
                         ▼
                   SQLite devices  ◄──── periodic rescans
@@ -191,9 +200,11 @@ to refresh `icon.ico`.
 - ARP discovery only sees the local Layer 2 segment. Routed subnets need ICMP
   (and the firewall's cooperation) or an explicit subnet entry in Settings.
 - Manufacturer comes from the MAC prefix; randomised/private MACs show as
-  "Private (random MAC)".
-- The topology is a logical, gateway-centred map. Switch-port level accuracy
-  would need SNMP/LLDP from managed switches — planned as a later feature.
+  "Private (random MAC)" and are highlighted in violet. Locally administered
+  MACs also receive a violet arc on the topology map.
+- The topology is a logical, inferred map. It groups devices by subnet and
+  places identifiable routers/switches between the Internet and end devices.
+  Switch-port level accuracy would need SNMP/LLDP from managed switches.
 - Wake-on-LAN must be enabled in the target's BIOS and adapter settings.
 - Devices that block ICMP are monitored via ARP, so their latency column shows
   "—" while their status stays accurate.
