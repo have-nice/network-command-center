@@ -195,6 +195,21 @@ Produces `dist\NetworkCommandCenter\NetworkCommandCenter.exe` (PyInstaller,
 windowed, resources bundled). Run `python tools\make_icon.py` first if you want
 to refresh `icon.ico`.
 
+To build the Windows setup program (per-user install, Start-menu entry,
+optional desktop shortcut and uninstaller):
+
+```bat
+build_installer.bat
+```
+
+The script packages the app and then compiles `installer.iss` with Inno Setup 6.
+The result is `dist\installer\NetworkCommandCenter-Setup-<version>.exe`. If Inno
+Setup is missing, install it with:
+
+```bat
+winget install --id JRSoftware.InnoSetup -e
+```
+
 ## Notes and limitations
 
 - ARP discovery only sees the local Layer 2 segment. Routed subnets need ICMP
