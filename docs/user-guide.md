@@ -136,7 +136,9 @@ about it.
   manufacturer, first seen, last seen and current status.
 - **Organise** — edit the display name, type, group, tags, per-device ping
   interval (0 = use the global setting), monitoring state and free-form notes.
-  **Save** applies changes, **Revert** restores the stored values.
+  **Downstream router** places the device under a configured guest/second-hop
+  router on the topology map. **Save** applies changes, **Revert** restores the
+  stored values.
 - **Actions** — Ping, Resolve name, Wake, Traceroute and Ports run without
   blocking the UI; output appears in **Tool output** below the chart.
   **Resolve name** retries reverse DNS, NetBIOS, mDNS and SNMP `sysName`.
@@ -153,9 +155,22 @@ branches → end devices**. It is not a physical switch-port diagram.
 - Each subnet becomes a branch. If a switch or access point is identified in
   that subnet it becomes the branch node; otherwise a dashed segment node is
   shown. Devices are grouped under their branch.
+- **Downstream / guest routers** configured in Settings get their own violet,
+  ringed node between the main router and their clients. Enter the router's
+  address on the main LAN plus its own LAN subnet (for example `192.168.2.0/24`);
+  that subnet is scanned with every discovery sweep and its devices are nested
+  under the guest router. The subnet must be reachable from this PC — a NAT-ed
+  guest network normally is not.
+- If the guest router runs in **bridge/AP mode**, its clients share the main
+  subnet and cannot be attributed automatically. Use **Device details →
+  Downstream router** (or right-click a device → **Downstream router**) to
+  assign individual devices, or list their IPs/MACs in the router row under
+  **Assigned devices** in Settings. If the AP has no management address, enter
+  `0.0.0.0` as the router IP.
 - Nodes are coloured by status; offline links are dashed.
 - **Cyan** device names/rings mark computers. **Violet** MAC text/arcs mark
-  randomised (locally administered) MAC addresses.
+  randomised (locally administered) MAC addresses; violet rings mark guest
+  routers.
 - **Drag** a node to reposition it; positions are saved automatically.
 - **Scroll** to zoom, drag the background to pan.
 - Click a node to select it and open details. Selecting a segment node shows
@@ -204,7 +219,8 @@ The target box accepts a space-, comma- or semicolon-separated list of:
 | Single address | `10.0.0.5` |
 
 A single operation is capped at 4096 addresses. The field is pre-filled with
-the active adapter's subnet plus any extra subnets from Settings.
+the active adapter's subnet plus any extra subnets and downstream router
+subnets from Settings.
 
 Press **Scan** to sweep; the progress bar and label show the current phase and
 host count. Results list IP, MAC, manufacturer, hostname and RTT. Selecting a

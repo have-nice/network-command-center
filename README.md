@@ -17,6 +17,7 @@ batched database writes keep the interface responsive on busy networks.
 - Reverse DNS, NetBIOS computer names, mDNS phone names and SNMP `sysName`
   for printers/network gear, plus IEEE OUI manufacturer lookup (40k prefixes bundled)
 - Extra subnets / custom ranges (`192.168.1.0/24`, `10.0.0.5-60`, single IPs)
+- Downstream/guest router definitions add their LAN subnet to every scan
 - Periodic automatic rescans; new devices are announced
 - Settings → **Clear device list** removes devices and history for a fresh scan
 
@@ -35,10 +36,12 @@ batched database writes keep the interface responsive on busy networks.
 - Device history retained for 30 days by default, pruned automatically
 
 **Topology**
-- Interactive inferred map: Internet → router → switch / subnet branch → devices
+- Interactive inferred map: Internet → router → downstream/guest router → switch / subnet branch → devices
 - A branch is an identifiable switch/access point or a dashed synthetic subnet node
+- Configure downstream/guest routers (router IP + their LAN subnet) to discover and nest their clients
+- Assign clients manually from Device details when the guest router runs in bridge/AP mode
 - Zoom, pan, drag nodes (positions are remembered), click for details
-- Colour-coded state, PC names in cyan, randomised MACs in violet
+- Colour-coded state, PC names in cyan, randomised MACs in violet, guest routers ringed in violet
 - Offline links dashed; clear "inferred, not physical" note
 
 **Alerts**
@@ -113,6 +116,7 @@ network-command-center/
 ├── config.py                paths, defaults, tuning constants
 ├── core/
 │   ├── controller.py        owns state, services and event flow
+│   ├── branches.py          downstream / guest router definitions
 │   ├── health.py            Network Health Engine
 │   └── topology.py          inferred layout for the map
 ├── database/
@@ -220,6 +224,11 @@ winget install --id JRSoftware.InnoSetup -e
 - The topology is a logical, inferred map. It groups devices by subnet and
   places identifiable routers/switches between the Internet and end devices.
   Switch-port level accuracy would need SNMP/LLDP from managed switches.
+- Clients behind a second router are only visible when its LAN subnet is
+  reachable from this PC. A NAT-ed guest network is normally not reachable; in
+  bridge/AP mode the clients share the main subnet, so assign them to the
+  guest router from **Device details → Downstream router** or in Settings.
+  Use `0.0.0.0` as the router IP when a bridged AP has no management address.
 - Wake-on-LAN must be enabled in the target's BIOS and adapter settings.
 - Devices that block ICMP are monitored via ARP, so their latency column shows
   "—" while their status stays accurate.

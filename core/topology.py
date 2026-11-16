@@ -4,6 +4,11 @@ The map is *logical*. Without SNMP/LLDP data we cannot see physical switch
 ports, so branches are inferred from subnets plus device type, vendor and
 hostname hints. Each branch is either an identifiable switch/access point or
 a synthetic subnet node.
+
+Downstream (guest / second-hop) routers configured in Settings become an extra
+level: Internet -> router -> guest router -> subnet -> devices. Their clients
+are discovered by scanning the configured downstream subnet, or attributed
+manually by IP/MAC when the router runs in bridge/AP mode.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ import math
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
+from core.branches import BranchRouter
 from database.repositories import Device
 
 INTERNET = "internet"
@@ -45,9 +51,11 @@ _ROW_SPACING = 112.0
 _BRANCH_CHILD_GAP = 160.0
 _BRANCH_GAP_X = 60.0
 _BRANCH_GAP_Y = 80.0
-_ROUTER_Y = 170.0
+_ROUTER_Y = 160.0
+_BRANCH_ROUTER_Y = 310.0
 _INTERNET_Y = 40.0
-_FIRST_BRANCH_Y = 360.0
+_FIRST_BRANCH_Y = 460.0
+_FIRST_BRANCH_Y_FLAT = 350.0
 
 
 @dataclass
@@ -66,6 +74,7 @@ class TopoNode:
     branch: str = ""
     is_pc: bool = False
     is_random_mac: bool = False
+    guest: bool = False
 
 
 def build_nodes(
@@ -75,9 +84,12 @@ def build_nodes(
     statuses: Mapping[int, str],
     width: float = 1200.0,
     subnet_prefix: int | None = None,
+    branch_routers: Iterable[BranchRouter] = (),
 ) -> list[TopoNode]:
     devices = list(devices)
     statuses = dict(statuses)
+    branches = list(branch_routers)
+    branch_by_ip = {router.ip: router for router in branches}
 
     internet = TopoNode(INTERNET, "Internet", "WAN", width / 2, _INTERNET_Y, "internet", status="online")
 
@@ -88,6 +100,8 @@ def build_nodes(
     for device in sorted(devices, key=lambda d: (_ip_key(d.ip_address), d.display_name)):
         if gateway and device.id == gateway.id:
             continue
+        if device.ip_address and device.ip_address in branch_by_ip:
+            continue  # branch routers get their own row below the main router
         if _network_role(device) == "router":
             routers.append(device)
 
@@ -138,22 +152,121 @@ def build_nodes(
         except ValueError:
             gateway_network = None
 
-    # Routers sit directly under the Internet node.
-    router_ids = {device.id for device in routers}
+    main_router_ids = {device.id for device in routers}
+    devices_by_ip: dict[str, Device] = {}
+    for device in devices:
+        if device.ip_address:
+            devices_by_ip.setdefault(device.ip_address, device)
+
+    # --- downstream / guest routers ------------------------------------
+    branch_router_nodes: list[TopoNode] = []
+    branch_children: dict[str, list[TopoNode]] = {}
+    settled_ids: set[int] = set(main_router_ids)
+
+    for router in branches:
+        device = devices_by_ip.get(router.ip)
+        if device is not None and device.id in main_router_ids:
+            device = None  # same address as the main gateway: keep both nodes distinct
+        if device is not None:
+            settled_ids.add(device.id)
+        label = router.title
+        if router.ip == "0.0.0.0" and not router.label:
+            label = "Downstream router"
+        elif label == router.ip and device is not None and device.display_name != device.ip_address:
+            label = device.display_name
+        if router.ip == "0.0.0.0":
+            sublabel = "address unknown" if router.label else "downstream router"
+        else:
+            sublabel = router.ip if router.label else "downstream router"
+        node = TopoNode(
+            f"branch:{router.ip}",
+            label,
+            sublabel,
+            0.0,
+            0.0,
+            "router",
+            device_id=device.id if device is not None else None,
+            status=statuses.get(device.id, device.status) if device is not None else "unknown",
+            group=(device.group_name or "") if device is not None else "",
+            favorite=bool(device.favorite) if device is not None else False,
+            parent=primary_router_key,
+            guest=True,
+        )
+        branch_router_nodes.append(node)
+
+    branch_segments: list[TopoNode] = []
+    leaf_nodes: list[TopoNode] = []
+    for index, router in enumerate(branches):
+        node = branch_router_nodes[index]
+        network = router.network
+        # A subnet that overlaps the main LAN means the router is bridged/AP
+        # style (or misconfigured): never claim the whole main LAN by subnet.
+        shared_subnet = bool(
+            network is not None
+            and gateway_network is not None
+            and network.overlaps(gateway_network)
+        )
+        clients: list[Device] = []
+        for device in sorted(devices, key=lambda d: (_ip_key(d.ip_address), d.display_name)):
+            if device.id in settled_ids:
+                continue
+            if router.matches_member(device.ip_address, device.mac_address) or (
+                not shared_subnet and router.contains_ip(device.ip_address)
+            ):
+                clients.append(device)
+                settled_ids.add(device.id)
+
+        segment: TopoNode | None = None
+        if network is not None and not shared_subnet:
+            segment = TopoNode(
+                f"branch-segment:{router.ip}",
+                network.with_prefixlen,
+                f"{len(clients)} device{'s' if len(clients) != 1 else ''}",
+                0.0,
+                0.0,
+                "segment",
+                status=_aggregate_status(clients, statuses) if clients else "unknown",
+                parent=node.key,
+                branch=network.with_prefixlen,
+            )
+        elif clients:
+            segment = TopoNode(
+                f"branch-clients:{router.ip}",
+                router.label or "Assigned devices",
+                f"{len(clients)} device{'s' if len(clients) != 1 else ''}",
+                0.0,
+                0.0,
+                "segment",
+                status=_aggregate_status(clients, statuses),
+                parent=node.key,
+                branch=router.label or router.ip,
+            )
+        if segment is not None:
+            branch_segments.append(segment)
+            branch_children[segment.key] = []
+            for device in clients:
+                leaf = _device_leaf(
+                    device,
+                    statuses,
+                    segment.key,
+                    segment.label,
+                    force_type="device",
+                )
+                leaf_nodes.append(leaf)
+                branch_children[segment.key].append(leaf)
+
+    # --- regular subnet branches ---------------------------------------
     segments: dict[str, list[Device]] = {}
     for device in devices:
-        if device.id in router_ids:
+        if device.id in settled_ids:
             continue
         segment = _segment_key(device.ip_address, gateway_network)
         segments.setdefault(segment, []).append(device)
 
     branch_nodes: list[TopoNode] = []
-    leaf_nodes: list[TopoNode] = []
-    branch_children: dict[str, list[TopoNode]] = {}
-
-    for segment, members in sorted(segments.items(), key=lambda item: _segment_sort_key(item[0])):
-        segment_label = _segment_label(segment)
-        parent_key = _segment_router_key(segment, router_devices, primary_router_key)
+    for segment_key, members in sorted(segments.items(), key=lambda item: _segment_sort_key(item[0])):
+        segment_label = _segment_label(segment_key)
+        parent_key = _segment_router_key(segment_key, router_devices, primary_router_key)
         anchors = sorted(
             (device for device in members if _network_role(device) in ("switch", "ap")),
             key=lambda d: (
@@ -186,7 +299,7 @@ def build_nodes(
             )
         else:
             branch = TopoNode(
-                f"segment:{segment}",
+                f"segment:{segment_key}",
                 segment_label,
                 f"{len(members)} device{'s' if len(members) != 1 else ''}",
                 0.0,
@@ -203,36 +316,28 @@ def build_nodes(
             if anchor is not None and device.id == anchor.id:
                 continue
             role = _network_role(device)
-            sublabel = device.ip_address or device.mac_address or ""
-            if device.display_name == device.ip_address:
-                sublabel = device.manufacturer or device.mac_address or sublabel
-            node = TopoNode(
-                str(device.id),
-                device.display_name,
-                sublabel,
-                0.0,
-                0.0,
-                "switch" if role in ("switch", "ap") else "device",
-                device_id=device.id,
-                status=statuses.get(device.id, device.status),
-                group=device.group_name or "",
-                favorite=bool(device.favorite),
-                parent=branch.key,
-                branch=segment_label,
-                is_pc=device.is_pc,
-                is_random_mac=device.is_random_mac,
+            leaf = _device_leaf(
+                device,
+                statuses,
+                branch.key,
+                segment_label,
+                force_type="switch" if role in ("switch", "ap") else "device",
             )
-            leaf_nodes.append(node)
-            branch_children[branch.key].append(node)
+            leaf_nodes.append(leaf)
+            branch_children[branch.key].append(leaf)
 
+    all_branches = [*branch_segments, *branch_nodes]
+    first_branch_y = _FIRST_BRANCH_Y if branch_router_nodes else _FIRST_BRANCH_Y_FLAT
     _layout(
         internet,
         router_nodes,
-        branch_nodes,
+        branch_router_nodes,
+        all_branches,
         branch_children,
         width,
+        first_branch_y,
     )
-    nodes = [internet, *router_nodes, *branch_nodes, *leaf_nodes]
+    nodes = [internet, *router_nodes, *branch_router_nodes, *branch_segments, *branch_nodes, *leaf_nodes]
 
     for node in nodes:
         if node.key in positions:
@@ -242,13 +347,43 @@ def build_nodes(
     return nodes
 
 
+def _device_leaf(
+    device: Device,
+    statuses: Mapping[int, str],
+    parent_key: str,
+    branch_label: str,
+    force_type: str = "device",
+) -> TopoNode:
+    sublabel = device.ip_address or device.mac_address or ""
+    if device.display_name == device.ip_address:
+        sublabel = device.manufacturer or device.mac_address or sublabel
+    return TopoNode(
+        str(device.id),
+        device.display_name,
+        sublabel,
+        0.0,
+        0.0,
+        force_type,
+        device_id=device.id,
+        status=statuses.get(device.id, device.status),
+        group=device.group_name or "",
+        favorite=bool(device.favorite),
+        parent=parent_key,
+        branch=branch_label,
+        is_pc=device.is_pc,
+        is_random_mac=device.is_random_mac,
+    )
+
+
 # --------------------------------------------------------------------- layout
 def _layout(
     internet: TopoNode,
     routers: list[TopoNode],
+    branch_routers: list[TopoNode],
     branches: list[TopoNode],
     children: Mapping[str, list[TopoNode]],
     width: float,
+    first_branch_y: float,
 ) -> None:
     clusters = []
     for branch in branches:
@@ -261,7 +396,7 @@ def _layout(
         clusters.append((branch, leaves, cols, rows, cluster_width, cluster_height))
 
     x_cursor = _MARGIN
-    y_cursor = _FIRST_BRANCH_Y
+    y_cursor = first_branch_y
     shelf_height = 0.0
     for branch, leaves, cols, rows, cluster_width, cluster_height in clusters:
         if x_cursor > _MARGIN and x_cursor + cluster_width > _FLOW_WIDTH:
@@ -279,28 +414,57 @@ def _layout(
         x_cursor += cluster_width + _BRANCH_GAP_X
         shelf_height = max(shelf_height, cluster_height)
 
-    branches_by_router: dict[str, list[TopoNode]] = {}
+    branches_by_parent: dict[str, list[TopoNode]] = {}
     for branch in branches:
-        branches_by_router.setdefault(branch.parent, []).append(branch)
+        branches_by_parent.setdefault(branch.parent, []).append(branch)
+
+    placed_x = [branch.x for branch in branches]
+    left = min(placed_x) if placed_x else _MARGIN
+    right = max(placed_x) if placed_x else max(width - _MARGIN, left + 320.0)
+
+    # Branch routers sit centred above their own subnet/clients cluster.
+    pending_branch_routers: list[TopoNode] = []
+    for router in branch_routers:
+        own = branches_by_parent.get(router.key, [])
+        if own:
+            router.x = sum(branch.x for branch in own) / len(own)
+            router.y = _BRANCH_ROUTER_Y
+        else:
+            pending_branch_routers.append(router)
+
+    # Routers with no visible clients (e.g. AP/bridge mode) still get a slot.
+    for index, router in enumerate(pending_branch_routers):
+        if len(pending_branch_routers) == 1:
+            router.x = (left + right) / 2
+        else:
+            share = (right - left) / max(len(pending_branch_routers) - 1, 1)
+            router.x = left + share * index
+        router.y = _BRANCH_ROUTER_Y
+
+    branch_routers_by_parent: dict[str, list[TopoNode]] = {}
+    for router in branch_routers:
+        branch_routers_by_parent.setdefault(router.parent, []).append(router)
 
     pending: list[TopoNode] = []
     for router in routers:
-        own = branches_by_router.get(router.key, [])
-        if own:
-            router.x = sum(branch.x for branch in own) / len(own)
+        own_branches = branches_by_parent.get(router.key, [])
+        own_branch_routers = branch_routers_by_parent.get(router.key, [])
+        xs = [branch.x for branch in own_branches] + [child.x for child in own_branch_routers]
+        if xs:
+            router.x = sum(xs) / len(xs)
             router.y = _ROUTER_Y
         else:
             pending.append(router)
 
     if pending:
         placed = [router.x for router in routers if router not in pending]
-        left = min(placed) if placed else _MARGIN
-        right = max(placed) if placed else max(width - _MARGIN, left + 300)
+        span_left = min(placed) if placed else _MARGIN
+        span_right = max(placed) if placed else max(width - _MARGIN, span_left + 300)
         if len(pending) == 1:
-            pending[0].x = (left + right) / 2
+            pending[0].x = (span_left + span_right) / 2
         else:
             for index, router in enumerate(pending):
-                router.x = left + (right - left) * index / (len(pending) - 1)
+                router.x = span_left + (span_right - span_left) * index / (len(pending) - 1)
         for router in pending:
             router.y = _ROUTER_Y
 

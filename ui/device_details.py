@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.branches import member_matches
 from core.controller import Controller
 from database.repositories import Device, UNKNOWN
 from network.tools import check_ports, traceroute
@@ -187,6 +189,14 @@ class DeviceDetailsDialog(QDialog):
         self.edit_group.setPlaceholderText("e.g. Office, Lab, IoT")
         form.addRow("Group", self.edit_group)
 
+        self.edit_branch = QComboBox()
+        self.edit_branch.setToolTip(
+            "Place this device under a configured downstream / guest router on the "
+            "topology map. Useful when the router runs in bridge/AP mode and its "
+            "clients share the main subnet."
+        )
+        form.addRow("Downstream router", self.edit_branch)
+
         self.edit_tags = QLineEdit()
         self.edit_tags.setPlaceholderText("comma separated")
         form.addRow("Tags", self.edit_tags)
@@ -309,11 +319,59 @@ class DeviceDetailsDialog(QDialog):
         self.edit_type.setCurrentText(device.device_type or "Unknown")
         self.edit_group.setText(device.group_name or "")
         self.edit_tags.setText(device.tags or "")
+        self._load_branch_options(device)
         self.edit_interval.setValue(int(device.ping_interval or 0))
         self.edit_monitored.setCurrentIndex(0 if device.monitored else 1)
         self.edit_description.setPlainText(device.description or "")
         self._refresh_live()
         self._refresh_chart()
+
+    def _load_branch_options(self, device: Device) -> None:
+        routers = self.controller.branch_routers()
+        selected = ""
+        self.edit_branch.blockSignals(True)
+        self.edit_branch.clear()
+        self.edit_branch.addItem("Not assigned", "")
+        for router in routers:
+            if router.ip == device.ip_address:
+                continue  # the router itself is not one of its own clients
+            self.edit_branch.addItem(router.title, router.ip)
+            if router.matches_member(device.ip_address, device.mac_address):
+                selected = router.ip
+        index = self.edit_branch.findData(selected)
+        self.edit_branch.setCurrentIndex(index if index >= 0 else 0)
+        self.edit_branch.setEnabled(self.edit_branch.count() > 1)
+        self.edit_branch.blockSignals(False)
+
+    def _assign_branch(self) -> None:
+        device = self.controller.device(self.device_id)
+        if not device:
+            return
+        chosen = self.edit_branch.currentData() or ""
+        routers = self.controller.branch_routers()
+        if not routers:
+            return
+        updated = []
+        changed = False
+        for router in routers:
+            members = [
+                member
+                for member in router.members
+                if not member_matches(member, device.ip_address, device.mac_address)
+            ]
+            if router.ip == chosen:
+                identity = (
+                    device.ip_address
+                    if device.is_random_mac
+                    else device.mac_address or device.ip_address or ""
+                )
+                if identity:
+                    members.append(identity)
+            if tuple(members) != router.members:
+                changed = True
+            updated.append(replace(router, members=tuple(members)))
+        if changed:
+            self.controller.set_branch_routers(updated)
 
     def _refresh_live(self) -> None:
         device = self.controller.device(self.device_id)
@@ -392,6 +450,7 @@ class DeviceDetailsDialog(QDialog):
             monitored=self.edit_monitored.currentData(),
             description=self.edit_description.toPlainText().strip() or None,
         )
+        self._assign_branch()
         self.controller.emit_activity("Device details saved")
         self.load()
 

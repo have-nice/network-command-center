@@ -7,23 +7,29 @@ from pathlib import Path
 
 from PySide6.QtCore import QTime, Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
     QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
 
 import config
+from core.branches import parse_branch_routers, serialize_branch_routers
 from core.controller import Controller
 from network.vendor import table_size
 from ui import theme
@@ -101,6 +107,65 @@ class SettingsPage(QWidget):
         note.setWordWrap(True)
         scan_card.add(note)
         layout.addWidget(scan_card)
+
+        # --- downstream routers -------------------------------------------
+        guest_card = Card("Downstream routers", "guest Wi-Fi / second-hop networks")
+        guest_grid = QVBoxLayout()
+        guest_grid.setSpacing(8)
+
+        self.branch_table = QTableWidget(0, 4)
+        self.branch_table.setHorizontalHeaderLabels(
+            ["ROUTER IP", "NAME / SSID", "DOWNSTREAM SUBNET", "ASSIGNED DEVICES (IP or MAC)"]
+        )
+        self.branch_table.verticalHeader().setVisible(False)
+        self.branch_table.setShowGrid(False)
+        self.branch_table.setAlternatingRowColors(True)
+        self.branch_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.branch_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.DoubleClicked
+            | QAbstractItemView.EditTrigger.EditKeyPressed
+        )
+        branch_header = self.branch_table.horizontalHeader()
+        branch_header.setHighlightSections(False)
+        branch_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        branch_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        branch_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        branch_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.branch_table.setColumnWidth(0, 118)
+        self.branch_table.setColumnWidth(2, 142)
+        self.branch_table.setMinimumHeight(86)
+        guest_grid.addWidget(self.branch_table)
+
+        branch_actions = QHBoxLayout()
+        branch_actions.setSpacing(8)
+        add_branch = QPushButton("Add router")
+        add_branch.setObjectName("Ghost")
+        add_branch.clicked.connect(lambda: self._add_branch_row())
+        remove_branch = QPushButton("Remove selected")
+        remove_branch.setObjectName("Ghost")
+        remove_branch.clicked.connect(self._remove_branch_row)
+        detect_branch = QPushButton("Detect from devices…")
+        detect_branch.setObjectName("Ghost")
+        detect_branch.clicked.connect(self._detect_branch)
+        for button in (add_branch, remove_branch, detect_branch):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            branch_actions.addWidget(button)
+        branch_actions.addStretch(1)
+        guest_grid.addLayout(branch_actions)
+        guest_card.body().addLayout(guest_grid)
+
+        branch_note = label(
+            "A downstream router sits behind the main gateway (for example a guest Wi-Fi "
+            "router). Enter the router's address on this LAN and its own downstream subnet "
+            "to discover and nest its clients on the topology map. In bridge/AP mode clients "
+            "share the main subnet, so list them under assigned devices instead; if the "
+            "router has no management address at all, use 0.0.0.0 as its IP. The subnet "
+            "must be reachable from this PC; a NAT-ed guest network usually is not.",
+            "SectionHint",
+        )
+        branch_note.setWordWrap(True)
+        guest_card.add(branch_note)
+        layout.addWidget(guest_card)
 
         # --- monitoring ---------------------------------------------------
         monitor_card = Card("Monitoring", "ping cadence and offline detection")
@@ -326,6 +391,103 @@ class SettingsPage(QWidget):
             self.controller.set_interface(name)
             self.controller.emit_activity(f"Interface switched to {name}")
 
+    # ------------------------------------------------------ branch routers
+    def _branch_cell(self, row: int, column: int) -> str:
+        item = self.branch_table.item(row, column)
+        return item.text().strip() if item else ""
+
+    def _add_branch_row(
+        self, ip: str = "", name: str = "", subnet: str = "", members: str = ""
+    ) -> None:
+        row = self.branch_table.rowCount()
+        self.branch_table.insertRow(row)
+        for column, value in enumerate((ip, name, subnet, members)):
+            item = QTableWidgetItem(value)
+            if column == 0:
+                item.setFont(theme.mono_font(9))
+            elif column == 3:
+                item.setForeground(theme.qcolor(theme.MUTED))
+            self.branch_table.setItem(row, column, item)
+        self.branch_table.setRowHeight(row, 30)
+
+    def _remove_branch_row(self) -> None:
+        rows = sorted(
+            {index.row() for index in self.branch_table.selectedIndexes()}, reverse=True
+        )
+        if not rows and self.branch_table.rowCount():
+            rows = [self.branch_table.rowCount() - 1]
+        for row in rows:
+            self.branch_table.removeRow(row)
+
+    def _detect_branch(self) -> None:
+        gateway = self.controller.gateway_ip
+        devices = [
+            device
+            for device in self.controller.devices.values()
+            if device.ip_address and device.ip_address != gateway
+        ]
+        if not devices:
+            QMessageBox.information(
+                self,
+                "No devices yet",
+                "Run a scan first, then pick the downstream router from the device list.",
+            )
+            return
+
+        def sort_key(device) -> tuple:
+            gear = (device.device_type or "") in ("Network gear", "Router", "Gateway")
+            try:
+                octets = tuple(int(part) for part in (device.ip_address or "").split("."))
+            except ValueError:
+                octets = (999, 999, 999, 999)
+            return (0 if gear else 1, octets)
+
+        devices.sort(key=sort_key)
+        entries = []
+        for device in devices:
+            detail = " · ".join(
+                part
+                for part in (
+                    device.ip_address,
+                    device.manufacturer or "Unknown",
+                    device.display_name,
+                    device.device_type or "",
+                )
+                if part
+            )
+            entries.append(detail)
+        choice, accepted = QInputDialog.getItem(
+            self,
+            "Detect downstream router",
+            "Select the router's address on this LAN:",
+            entries,
+            0,
+            False,
+        )
+        if not accepted or not choice:
+            return
+        ip = choice.split(" · ", 1)[0].strip()
+        for row in range(self.branch_table.rowCount()):
+            if self._branch_cell(row, 0) == ip:
+                self.controller.emit_activity(f"{ip} is already a downstream router")
+                return
+        device = next((item for item in devices if item.ip_address == ip), None)
+        name = ""
+        if device is not None:
+            name = device.label or device.hostname or device.manufacturer or ""
+        self._add_branch_row(ip, name)
+        self.branch_table.setCurrentCell(self.branch_table.rowCount() - 1, 2)
+
+    def _load_branch_routers(self) -> None:
+        self.branch_table.setRowCount(0)
+        for router in self.controller.branch_routers():
+            self._add_branch_row(
+                router.ip,
+                router.label,
+                router.subnet,
+                ", ".join(router.members),
+            )
+
     # ----------------------------------------------------------------- data
     def load(self) -> None:
         self._loading = True
@@ -337,6 +499,7 @@ class SettingsPage(QWidget):
         self.loss_threshold.setValue(int(settings.get("loss_threshold", 10)))
         self.retention.setValue(int(settings.get("retention_days", 30)))
         self.extra_subnets.setText(settings.get("extra_subnets", ""))
+        self._load_branch_routers()
         self.auto_scan.setChecked(settings.get("auto_scan", "1") == "1")
         self.auto_monitor.setChecked(settings.get("auto_monitor", "1") == "1")
         self.verify_tcp.setChecked(settings.get("verify_offline_tcp", "1") == "1")
@@ -365,6 +528,20 @@ class SettingsPage(QWidget):
 
     # ---------------------------------------------------------------- save
     def save(self) -> None:
+        entries = []
+        for row in range(self.branch_table.rowCount()):
+            ip = self._branch_cell(row, 0)
+            if not ip:
+                continue
+            entries.append(
+                {
+                    "ip": ip,
+                    "label": self._branch_cell(row, 1),
+                    "subnet": self._branch_cell(row, 2),
+                    "members": self._branch_cell(row, 3),
+                }
+            )
+        routers = parse_branch_routers(entries)
         values = {
             "scan_interval": self.scan_interval.value(),
             "ping_interval": self.ping_interval.value(),
@@ -373,6 +550,7 @@ class SettingsPage(QWidget):
             "loss_threshold": self.loss_threshold.value(),
             "retention_days": self.retention.value(),
             "extra_subnets": self.extra_subnets.text().strip(),
+            "branch_routers": serialize_branch_routers(routers),
             "auto_scan": 1 if self.auto_scan.isChecked() else 0,
             "auto_monitor": 1 if self.auto_monitor.isChecked() else 0,
             "verify_offline_tcp": 1 if self.verify_tcp.isChecked() else 0,
@@ -385,6 +563,35 @@ class SettingsPage(QWidget):
             "quiet_end": self.quiet_end.time().toString("HH:mm"),
         }
         self.controller.update_settings(values)
+        normalised = {router.ip: router for router in routers}
+        invalid_subnet = any(
+            entry["subnet"]
+            and (entry["ip"] not in normalised or not normalised[entry["ip"]].subnet)
+            for entry in entries
+        )
+        skipped_rows = any(
+            not self._branch_cell(row, 0)
+            and any(self._branch_cell(row, column) for column in (1, 2, 3))
+            for row in range(self.branch_table.rowCount())
+        )
+        issues: list[str] = []
+        if len(routers) < len(entries) or invalid_subnet or skipped_rows:
+            issues.append(
+                "Invalid rows were not saved. Check the router IP addresses and "
+                "downstream subnets."
+            )
+        gateway_conflicts = sorted({
+            router.ip
+            for router in routers
+            if self.controller.gateway_ip and router.ip == self.controller.gateway_ip
+        })
+        if gateway_conflicts:
+            issues.append(
+                f"{', '.join(gateway_conflicts)} is the main gateway. Enter the "
+                "downstream router's own LAN address instead."
+            )
+        if issues:
+            QMessageBox.warning(self, "Check downstream routers", "\n\n".join(issues))
         self.saved_badge.setText("Saved")
         self.saved_badge.set_tone("ok")
         self.saved_badge.show()

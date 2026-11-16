@@ -3,7 +3,7 @@
 ; or run build_installer.bat (packages the app first, then this script).
 
 #define AppName "Network Command Center"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define AppPublisher "have-nice"
 #define AppURL "https://github.com/have-nice/network-command-center"
 #define AppExe "NetworkCommandCenter.exe"
@@ -17,7 +17,7 @@ AppPublisher={#AppPublisher}
 AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}
 AppUpdatesURL={#AppURL}
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion=1.1.0.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Setup
 VersionInfoProductName={#AppName}

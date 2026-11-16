@@ -58,7 +58,7 @@ flowchart TD
 | Package | Responsibility |
 | --- | --- |
 | `ui/` | Widgets, pages, models, painting, theme. No network calls. |
-| `core/` | `Controller` (state and signal hub), health scoring, topology layout. |
+| `core/` | `Controller` (state and signal hub), downstream router definitions, health scoring, topology layout. |
 | `services/` | Thread wrappers: continuous monitor, discovery sweep, generic background functions. |
 | `network/` | Win32 ICMP/ARP bindings, discovery pipeline, adapter discovery, vendor/hostname/NetBIOS/mDNS/SNMP lookup, operational tools. |
 | `database/` | SQLite schema, thread-safe connection, repositories, settings, pruning. |
@@ -227,16 +227,19 @@ finding over listing every device individually.
 1. An **Internet** node at the top centre.
 2. **Routers** below it: the gateway matched by the adapter's default gateway
    IP, plus any additional device classified as a router.
-3. **Branches** below each router: an identifiable switch/access point, or a
+3. **Downstream / guest routers** (configured in Settings) below the primary
+   router. Their clients come from the router's scanned LAN subnet or from
+   manual IP/MAC assignments; a synthetic subnet node groups them.
+4. **Branches** below each router: an identifiable switch/access point, or a
    dashed synthetic subnet node. Devices are grouped by subnet (`/24` unless
    the adapter prefix is known).
-4. **End devices** below their branch.
+5. **End devices** below their branch.
 
 Every node carries a `parent` key, so the painter draws the actual parent/child
-links instead of a single gateway hub. PC and randomised-MAC flags travel with
-the node for the cyan/violet styling. `ui/topology.py` paints the map by hand
-(no graphing dependency), supports zoom, pan and node dragging, trims link
-lines at node outlines, and persists positions as JSON in the
+links instead of a single gateway hub. PC, randomised-MAC and guest-router
+flags travel with the node for the cyan/violet styling. `ui/topology.py` paints
+the map by hand (no graphing dependency), supports zoom, pan and node dragging,
+trims link lines at node outlines, and persists positions as JSON in the
 `topology_positions` setting. Automatic fitting is enabled until the user pans,
 zooms or drags; the **Fit** button restores it.
 

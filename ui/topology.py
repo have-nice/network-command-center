@@ -175,6 +175,8 @@ class TopologyView(QWidget):
             self.update()
             if node:
                 tip = [node.label, node.sublabel, f"Status: {node.status}"]
+                if node.guest:
+                    tip.append("Guest / downstream router")
                 if node.branch and node.branch not in (node.label, node.sublabel):
                     tip.append(f"Branch: {node.branch}")
                 if node.is_pc:
@@ -285,11 +287,14 @@ class TopologyView(QWidget):
             self._radius(node),
         )
         if node.kind == "segment":
-            color = theme.MUTED
+            color = theme.VIOLET if parent.guest else theme.MUTED
             style = Qt.PenStyle.DashLine
             width = max(1.0, 1.4 * self._scale)
         elif node.kind in ("router", "switch"):
-            color = theme.ACCENT if node.kind == "router" else theme.VIOLET
+            if node.guest:
+                color = theme.VIOLET
+            else:
+                color = theme.ACCENT if node.kind == "router" else theme.VIOLET
             style = Qt.PenStyle.SolidLine
             width = max(1.1, 1.8 * self._scale)
         else:
@@ -325,7 +330,7 @@ class TopologyView(QWidget):
         if node.kind == "internet":
             pen.setColor(theme.qcolor(theme.ACCENT, 235))
         elif node.kind == "router":
-            pen.setColor(theme.qcolor(theme.ACCENT, 230))
+            pen.setColor(theme.qcolor(theme.VIOLET if node.guest else theme.ACCENT, 230))
         elif node.kind == "switch":
             pen.setColor(theme.qcolor(theme.VIOLET, 230))
         elif node.kind == "segment":
@@ -343,6 +348,16 @@ class TopologyView(QWidget):
         inner_color = theme.MUTED if node.kind == "segment" else theme.status_color(node.status)
         painter.setBrush(theme.qcolor(inner_color, 40))
         painter.drawEllipse(center, radius * 0.58, radius * 0.58)
+
+        if node.guest:
+            ring = QPen(
+                theme.qcolor(theme.VIOLET, 150),
+                max(1.0, 1.4 * self._scale),
+                Qt.PenStyle.DashLine,
+            )
+            painter.setPen(ring)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(center, radius + 7 * max(self._scale, 0.7), radius + 7 * max(self._scale, 0.7))
 
         # classification arcs: cyan = PC, violet = randomised MAC
         if node.is_pc or node.is_random_mac:
@@ -369,7 +384,7 @@ class TopologyView(QWidget):
         if node.kind == "internet":
             icon, icon_color = theme.ICON["globe"], theme.ACCENT
         elif node.kind == "router":
-            icon, icon_color = theme.ICON["wifi"], theme.ACCENT
+            icon, icon_color = theme.ICON["wifi"], theme.VIOLET if node.guest else theme.ACCENT
         elif node.kind == "switch":
             icon, icon_color = theme.ICON["route"], theme.VIOLET
         elif node.kind == "segment":
@@ -420,6 +435,8 @@ class TopologyView(QWidget):
                 title_color = theme.qcolor(theme.PC)
             elif node.kind == "segment":
                 title_color = theme.qcolor(theme.TEXT_SOFT)
+            elif node.guest:
+                title_color = theme.qcolor(theme.VIOLET)
             elif node.status == "offline" and node.kind == "device":
                 title_color = theme.qcolor(theme.MUTED)
             else:
@@ -490,7 +507,7 @@ class TopologyPage(QWidget):
         header = QHBoxLayout()
         header.setSpacing(8)
         self.caption = label(
-            "Internet → router → switch / subnet → devices (inferred).",
+            "Internet → router → downstream / guest router → subnet → devices (inferred).",
             "SectionHint",
         )
         header.addWidget(self.caption)
@@ -515,14 +532,15 @@ class TopologyPage(QWidget):
         self.class_legend = QLabel(
             f'<span style="color:{theme.PC}">●</span> PC&nbsp;&nbsp;'
             f'<span style="color:{theme.RANDOM_MAC}">●</span> Randomised MAC&nbsp;&nbsp;'
+            f'<span style="color:{theme.VIOLET}">◈</span> Guest / downstream router&nbsp;&nbsp;'
             f'<span style="color:{theme.MUTED}">◇</span> Inferred segment'
         )
         self.class_legend.setTextFormat(Qt.TextFormat.RichText)
         self.class_legend.setStyleSheet(f"color: {theme.MUTED}; font-size: 8.6pt;")
         self.class_legend.setToolTip(
             "Cyan marks computers. Violet marks locally administered (random/private) MAC "
-            "addresses. Dashed subnet nodes are inferred because physical switch ports "
-            "are not visible without SNMP/LLDP."
+            "addresses and configured guest/downstream routers. Dashed subnet nodes are "
+            "inferred because physical switch ports are not visible without SNMP/LLDP."
         )
         legend_row = QHBoxLayout()
         legend_row.addStretch(1)
@@ -581,6 +599,7 @@ class TopologyPage(QWidget):
             statuses,
             width=1100.0,
             subnet_prefix=self.controller.interface.prefix if self.controller.interface else None,
+            branch_routers=self.controller.branch_routers(),
         )
         self.view.set_nodes(nodes, fit=fit or not self.view.nodes)
         devices = sum(1 for node in nodes if node.device_id)
@@ -611,16 +630,30 @@ class TopologyPage(QWidget):
             self.info_card.hide()
             return
         if not node.device_id:
-            connected = sum(1 for child in self.view.nodes if child.parent == node.key)
             self.info_title.setText(node.label)
             self.info_sub.setText(node.sublabel)
             kind = {
                 "segment": "Inferred subnet segment",
                 "switch": "Switch / access point",
-                "router": "Router",
+                "router": "Guest / downstream router" if node.guest else "Router",
                 "internet": "Internet uplink",
             }.get(node.kind, node.kind.title())
-            self.info_status.setText(f"{kind} · {connected} connected node(s)")
+            if node.guest:
+                segment_keys = {
+                    child.key for child in self.view.nodes if child.parent == node.key
+                }
+                clients = sum(
+                    1
+                    for child in self.view.nodes
+                    if child.parent in segment_keys and child.device_id
+                )
+                detail = f"{kind} · {clients} client(s)"
+                if not clients:
+                    detail += " · assign clients in Device details"
+            else:
+                connected = sum(1 for child in self.view.nodes if child.parent == node.key)
+                detail = f"{kind} · {connected} connected node(s)"
+            self.info_status.setText(detail)
             self.info_button.hide()
             self.info_card.show()
             return
@@ -631,6 +664,22 @@ class TopologyPage(QWidget):
         self.info_title.setText(device.display_name)
         self.info_sub.setText(device.ip_address or "—")
         parts = [device.manufacturer or "Unknown vendor"]
+        if node.guest:
+            parts.insert(0, "Guest / downstream router")
+            segment_keys = {child.key for child in self.view.nodes if child.parent == node.key}
+            clients = sum(
+                1
+                for child in self.view.nodes
+                if child.parent in segment_keys and child.device_id
+            )
+            if clients:
+                parts.append(f"{clients} client(s)")
+            else:
+                parts.append("assign clients in Device details")
+        else:
+            children = sum(1 for child in self.view.nodes if child.parent == node.key)
+            if children:
+                parts.append(f"{children} branch node(s)")
         if node.branch:
             parts.append(node.branch)
         if device.is_pc:

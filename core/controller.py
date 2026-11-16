@@ -19,6 +19,12 @@ from config import (
     OUI_PATH,
     clamp_setting,
 )
+from core.branches import (
+    BranchRouter,
+    branch_targets,
+    parse_branch_routers,
+    serialize_branch_routers,
+)
 from core.health import HealthSnapshot, evaluate
 from database.database import Database
 from database.repositories import (
@@ -34,6 +40,7 @@ from database.repositories import (
 from network.discovery import ScanReport
 from network.icmp import ping
 from network.interfaces import (
+    MAX_HOSTS_PER_SCAN,
     InterfaceInfo,
     hosts_in_subnet,
     list_interfaces,
@@ -193,6 +200,14 @@ class Controller(QObject):
     @property
     def gateway_ip(self) -> str | None:
         return self.interface.gateway if self.interface else None
+
+    # ------------------------------------------------------- branch routers
+    def branch_routers(self) -> list[BranchRouter]:
+        """Downstream / guest routers configured in Settings."""
+        return parse_branch_routers(self.settings.get("branch_routers", ""))
+
+    def set_branch_routers(self, routers: Iterable[BranchRouter]) -> None:
+        self.update_settings({"branch_routers": serialize_branch_routers(routers)})
 
     # --------------------------------------------------------------- devices
     def reload_devices(self) -> None:
@@ -482,6 +497,21 @@ class Controller(QObject):
         extras = str(self.settings.get("extra_subnets", "") or "").strip()
         if extras:
             targets.extend(parse_targets(extras))
+        interface_network = self.interface.network if self.interface else None
+        for router in self.branch_routers():
+            network = router.network
+            if network is None:
+                continue
+            if interface_network is not None:
+                try:
+                    if network.subnet_of(interface_network):
+                        continue  # already covered by the main-LAN sweep
+                except TypeError:
+                    pass
+            room = MAX_HOSTS_PER_SCAN - len(targets)
+            if room <= 0:
+                break
+            targets.extend(branch_targets([router], limit=room))
         if not targets:
             # Fall back to the last known device subnet.
             for device in self.devices.values():
@@ -702,6 +732,11 @@ class Controller(QObject):
             self.sync_monitor_devices()
         if any(k in changed for k in ("auto_scan", "scan_interval")):
             self._apply_scan_timer()
+        if "branch_routers" in changed:
+            count = len(self.branch_routers())
+            self.emit_activity(
+                f"Downstream routers updated ({count}) — their subnets are scanned next"
+            )
         if self._monitor:
             self._monitor.update_settings(self._settings_for_engine())
         self.settings_changed.emit(dict(self.settings))

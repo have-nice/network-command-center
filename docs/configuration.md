@@ -22,6 +22,43 @@ addresses.
 > Routed subnets are not reachable with ARP. Add them explicitly to **Extra
 > subnets**; whether they answer depends on ICMP and firewall rules.
 
+### Downstream routers
+
+The **Downstream routers** card tracks guest Wi-Fi or second-hop routers that
+sit behind the main gateway. Each row has four fields:
+
+| Field | Example | Purpose |
+| --- | --- | --- |
+| **Router IP** | `192.168.1.2` | Address of the downstream router on the main LAN; it becomes the router node on the topology map. Use `0.0.0.0` when a bridged AP has no management address |
+| **Name / SSID** | `KAKIMOTORS` | Label shown on the map |
+| **Downstream subnet** | `192.168.2.0/24` | The router's own LAN. Added to every scan; discovered devices are nested under this router. A bare address defaults to `/24` |
+| **Assigned devices** | `192.168.1.55, AA:BB:CC:DD:EE:FF` | Manual members (IP or MAC), useful in bridge/AP mode where clients share the main subnet |
+
+Use **Add router** for a new row, **Detect from devices…** to pick a known
+network-gear address, and **Remove selected** to delete a row. The same manual
+assignment is available per device in **Device details → Downstream router**.
+
+> A NAT-ed guest network usually cannot be reached from the upstream LAN, so its
+> subnet scan may find nothing. The router node still appears; assign clients
+> manually or rely on the guest router's DHCP/AP client list.
+>
+> If the downstream subnet overlaps the main LAN (for example `192.168.1.0/24`),
+> the row is treated as bridge/AP mode: the main sweep already covers that range
+> and only explicitly assigned devices are nested under the guest router.
+
+The rows are stored as JSON in the `branch_routers` setting:
+
+```json
+[
+  {
+    "ip": "192.168.1.2",
+    "label": "KAKIMOTORS",
+    "subnet": "192.168.2.0/24",
+    "members": ["AA:BB:CC:DD:EE:FF"]
+  }
+]
+```
+
 ## Monitoring
 
 | Setting | Default | Range | Description |

@@ -74,9 +74,11 @@ manufacturer and live latency.
 
 - ARP discovery only reaches the local Layer 2 segment. Routed subnets need
   ICMP cooperation or an explicit extra subnet in Settings.
-- The topology is **inferred** (Internet → routers → switch/subnet branches →
-  devices), not a physical switch-port map. Physical accuracy would require
-  SNMP/LLDP.
+- The topology is **inferred** (Internet → routers → downstream/guest router →
+  switch/subnet branches → devices), not a physical switch-port map. Physical
+  accuracy would require SNMP/LLDP.
+- Clients behind a guest router are visible only when its LAN subnet is
+  reachable, or when you assign them manually (bridge/AP mode).
 - Devices that block ICMP are monitored over ARP and show `—` for latency
   while their online/offline status remains accurate.
 - Charts are sparse during the first minute because ping results are written

@@ -46,6 +46,7 @@ network-command-center/
 ├── config.py                  paths, defaults, tuning constants
 ├── core/
 │   ├── controller.py          state, services, signals, import/export
+│   ├── branches.py            downstream / guest router definitions
 │   ├── health.py              Network Health Engine
 │   └── topology.py            inferred map layout
 ├── database/

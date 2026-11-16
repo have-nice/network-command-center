@@ -243,6 +243,19 @@ are configured.
   A device may therefore appear under a subnet branch instead of under the
   gateway.
 
+## Guest router clients are missing from the topology
+
+- Add the router under **Settings → Downstream routers** with its address on
+  the main LAN and its own LAN subnet, then run a scan (`F5`).
+- A NAT-ed guest network is normally unreachable from the upstream LAN; its
+  clients cannot be discovered without logging into the router.
+- In bridge/AP mode the clients share the main subnet and cannot be attributed
+  automatically. Open each client's **Device details**, choose the router under
+  **Downstream router** and save. The same list can be edited in Settings under
+  **Assigned devices**.
+- Scanning an unrelated subnet is limited by the 4096-address sweep cap; huge
+  subnets are truncated.
+
 ## Settings do not stick
 
 - Press **Save settings**; changes are not applied until saved.

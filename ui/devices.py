@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.branches import member_matches
 from core.controller import Controller
 from database.repositories import OFFLINE, ONLINE, UNKNOWN
 from ui import theme
@@ -293,6 +296,35 @@ class DevicesPage(QWidget):
         )
         menu.addAction(monitor)
 
+        branches = [
+            router
+            for router in self.controller.branch_routers()
+            if router.ip != device.ip_address
+        ]
+        if branches:
+            assign_menu = menu.addMenu("Downstream router")
+            current = next(
+                (
+                    router.ip
+                    for router in branches
+                    if router.matches_member(device.ip_address, device.mac_address)
+                ),
+                "",
+            )
+            for router in branches:
+                action = QAction(router.title, assign_menu)
+                action.setCheckable(True)
+                action.setChecked(router.ip == current)
+                action.triggered.connect(
+                    lambda _checked=False, ip=router.ip: self._assign_branch(device, ip)
+                )
+                assign_menu.addAction(action)
+            if current:
+                assign_menu.addSeparator()
+                clear = QAction("Not assigned", assign_menu)
+                clear.triggered.connect(lambda: self._assign_branch(device, ""))
+                assign_menu.addAction(clear)
+
         refresh_meta = menu.addMenu("Refresh information")
         hostname = QAction("Resolve hostname", refresh_meta)
         hostname.triggered.connect(lambda: self.controller.refresh_hostname(device.id))
@@ -307,6 +339,32 @@ class DevicesPage(QWidget):
         menu.addAction(delete)
 
         menu.exec(self.table.viewport().mapToGlobal(point))
+
+    def _assign_branch(self, device, router_ip: str) -> None:
+        routers = self.controller.branch_routers()
+        if not routers:
+            return
+        updated = []
+        changed = False
+        for router in routers:
+            members = [
+                member
+                for member in router.members
+                if not member_matches(member, device.ip_address, device.mac_address)
+            ]
+            if router.ip == router_ip:
+                identity = (
+                    device.ip_address
+                    if device.is_random_mac
+                    else device.mac_address or device.ip_address or ""
+                )
+                if identity:
+                    members.append(identity)
+            if tuple(members) != router.members:
+                changed = True
+            updated.append(replace(router, members=tuple(members)))
+        if changed:
+            self.controller.set_branch_routers(updated)
 
     def _delete(self, device) -> None:
         from PySide6.QtWidgets import QMessageBox

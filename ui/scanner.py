@@ -225,7 +225,24 @@ class ScannerPage(QWidget):
         interface = self.controller.interface
         if interface:
             extras = (self.controller.settings.get("extra_subnets") or "").strip()
-            self.target_input.setText(f"{interface.cidr} {extras}".strip())
+            subnets: list[str] = []
+            for router in self.controller.branch_routers():
+                network = router.network
+                if network is None:
+                    continue
+                try:
+                    if network.subnet_of(interface.network):
+                        continue  # bridged/AP or misconfigured: main sweep covers it
+                except TypeError:
+                    pass
+                subnets.append(network.with_prefixlen)
+            self.target_input.setText(
+                " ".join(
+                    part
+                    for part in (interface.cidr, extras, " ".join(dict.fromkeys(subnets)))
+                    if part
+                )
+            )
 
     # ----------------------------------------------------------------- scan
     def _start_scan(self) -> None:

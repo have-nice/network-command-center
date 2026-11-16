@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 APP_NAME = "Network Command Center"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 APP_TAGLINE = "LAN discovery, continuous monitoring and incident awareness"
 
 ROOT = Path(__file__).resolve().parent
@@ -50,6 +50,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "quiet_end": "07:00",
     "retention_days": "30",
     "extra_subnets": "",            # comma separated CIDR list
+    "branch_routers": "",           # JSON list of downstream / guest routers
     "verify_offline_tcp": "1",      # confirm losses with a TCP probe
     "start_minimized": "0",
     "topology_positions": "{}",
