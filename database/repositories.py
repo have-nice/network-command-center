@@ -345,8 +345,9 @@ class PingRepository:
     def add_batch(self, rows: Iterable[tuple[int, float | None, float, int, float]]) -> None:
         self.db.executemany(
             "INSERT INTO ping_history(device_id, latency_ms, packet_loss, success, timestamp)"
-            " VALUES(?, ?, ?, ?, ?)",
-            rows,
+            " SELECT ?, ?, ?, ?, ?"
+            " WHERE EXISTS (SELECT 1 FROM devices WHERE id = ?)",
+            ((row[0], row[1], row[2], row[3], row[4], row[0]) for row in rows),
         )
 
     def history(self, device_id: int, since: float, limit: int = 4000) -> list[tuple[float, float]]:

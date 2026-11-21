@@ -76,7 +76,8 @@ The rows are stored as JSON in the `branch_routers` setting:
 2. If ICMP fails and TCP verification is enabled, try TCP on ports
    `445, 22, 80` (350 ms per attempt).
 3. If TCP also fails, look the IP up in the ARP table. A valid MAC means the
-   host is alive; it is then monitored via ARP until ICMP recovers.
+   host is alive; it is then monitored via ARP, with an ICMP retry every
+   60 seconds so latency resumes when the host starts answering again.
 4. Only after the configured number of consecutive failures does the status
    change to offline and an alert fire.
 

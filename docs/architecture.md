@@ -164,9 +164,9 @@ flowchart LR
     N -->|no| WAIT[stay online / unknown]
 ```
 
-- ARP-only hosts skip ICMP on subsequent probes to avoid a guaranteed
-  timeout on every cycle. If ICMP later succeeds, the host returns to normal
-  latency measurement.
+- ARP-only hosts skip ICMP between periodic retries (every 60 seconds) to
+  avoid a guaranteed timeout on every cycle. If ICMP succeeds, the host
+  returns to normal latency measurement.
 - A device is only marked offline after `offline_threshold` consecutive
   failures, preventing a single dropped packet from generating an alert.
 - Status transitions are emitted as `StatusUpdate`; the controller converts

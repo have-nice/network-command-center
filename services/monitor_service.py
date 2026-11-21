@@ -35,6 +35,7 @@ EMIT_INTERVAL = 0.2
 FLUSH_INTERVAL = 5.0
 FLUSH_ROWS = 400
 VERIFY_PORTS = tuple(TCP_FALLBACK_PORTS[:3])
+ARP_ONLY_RETRY_SECONDS = 60.0
 
 
 @dataclass
@@ -56,6 +57,7 @@ class ProbeOutcome:
     mac: str | None = None
     method: str = "icmp"      # icmp | tcp | arp | none
     timestamp: float = field(default_factory=time.time)
+    icmp_retried: bool = False
 
 
 @dataclass
@@ -91,6 +93,7 @@ class _State:
     next_due: float = 0.0
     last_ok: float | None = None
     arp_only: bool = False
+    icmp_retry_at: float = 0.0
 
 
 def probe_host(
@@ -99,21 +102,28 @@ def probe_host(
     verify: bool,
     arp_only: bool,
     timeout_ms: int = PING_TIMEOUT_MS,
+    retry_icmp: bool = False,
 ) -> ProbeOutcome:
     """Runs inside a worker thread: never blocks the scheduler."""
-    if not arp_only:
+    if not arp_only or retry_icmp:
         latency = ping(ip, timeout_ms)
         if latency is not None:
-            return ProbeOutcome(True, latency, method="icmp")
+            return ProbeOutcome(
+                True, latency, method="icmp", icmp_retried=retry_icmp
+            )
 
-    if verify:
+    if verify or arp_only:
         if not arp_only and tcp_alive(ip, VERIFY_PORTS, TCP_FALLBACK_TIMEOUT):
-            return ProbeOutcome(True, None, method="tcp")
+            return ProbeOutcome(
+                True, None, method="tcp", icmp_retried=retry_icmp
+            )
         mac = mac_for_ip(ip, source_ip)
         if mac:
-            return ProbeOutcome(True, None, mac=mac, method="arp")
+            return ProbeOutcome(
+                True, None, mac=mac, method="arp", icmp_retried=retry_icmp
+            )
 
-    return ProbeOutcome(False, None, method="none")
+    return ProbeOutcome(False, None, method="none", icmp_retried=retry_icmp)
 
 
 class MonitorEngine(QThread):
@@ -192,6 +202,7 @@ class MonitorEngine(QThread):
                     if now < state.next_due or len(pending) >= PROBE_WORKERS:
                         continue
                     state.next_due = now + max(1, target.interval)
+                    retry_icmp = state.arp_only and now >= state.icmp_retry_at
                     verify = state.status != OFFLINE and (
                         state.arp_only
                         or (
@@ -206,6 +217,7 @@ class MonitorEngine(QThread):
                             target.source_ip,
                             verify,
                             state.arp_only,
+                            retry_icmp=retry_icmp,
                         )
                     ] = target
 
@@ -221,7 +233,10 @@ class MonitorEngine(QThread):
                         outcome = future.result()
                     except Exception:
                         outcome = ProbeOutcome(False)
-                    result, update = self._record(target, outcome)
+                    recorded = self._record(target, outcome)
+                    if recorded is None:
+                        continue
+                    result, update = recorded
                     results.append(result)
                     if update:
                         updates.append(update)
@@ -273,25 +288,32 @@ class MonitorEngine(QThread):
                             target.source_ip,
                             True,
                             state.arp_only,
+                            retry_icmp=True,
                         )
                     ] = target
 
     def _record(
         self, target: ProbeTarget, outcome: ProbeOutcome
-    ) -> tuple[ProbeResult, StatusUpdate | None]:
+    ) -> tuple[ProbeResult, StatusUpdate | None] | None:
         now = outcome.timestamp
         threshold = max(1, int(self._settings.get("offline_threshold", 3)))
         with self._lock:
             state = self._states.get(target.device_id)
-            if state is None:
-                state = _State()
-                self._states[target.device_id] = state
+            current = self._targets.get(target.device_id)
+            if state is None or current is None or current.ip != target.ip:
+                return None
 
             success = outcome.success
-            if success and outcome.method in ("arp", "tcp"):
-                state.arp_only = outcome.method == "arp"
-            elif success:
-                state.arp_only = False
+            if success:
+                if outcome.method == "arp":
+                    if not state.arp_only:
+                        state.arp_only = True
+                        state.icmp_retry_at = now + ARP_ONLY_RETRY_SECONDS
+                    elif outcome.icmp_retried:
+                        state.icmp_retry_at = now + ARP_ONLY_RETRY_SECONDS
+                else:
+                    state.arp_only = False
+                    state.icmp_retry_at = 0.0
 
             state.window.append(1 if success else 0)
             state.loss = (
@@ -322,6 +344,7 @@ class MonitorEngine(QThread):
                 state.failures += 1
                 if state.arp_only:
                     state.arp_only = False
+                    state.icmp_retry_at = 0.0
                 if state.failures >= threshold and state.status != OFFLINE:
                     update = StatusUpdate(
                         target.device_id, OFFLINE, state.status, None, state.loss, now,
@@ -346,6 +369,11 @@ class MonitorEngine(QThread):
 
     def _flush(self) -> None:
         rows, self._history_rows = self._history_rows, []
+        if not rows:
+            return
+        with self._lock:
+            active = set(self._targets)
+        rows = [row for row in rows if row[0] in active]
         if not rows:
             return
         try:

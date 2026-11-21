@@ -22,6 +22,10 @@ IP_SUCCESS = 0
 IP_REQ_TIMED_OUT = 11010
 
 
+class _IcmpUnavailable(Exception):
+    pass
+
+
 class _IP_OPTION_INFORMATION(ctypes.Structure):
     _fields_ = [
         ("Ttl", ctypes.c_ubyte),
@@ -95,8 +99,8 @@ def _ping_ctypes(ip: str, timeout_ms: int) -> float | None:
         replies = _icmp.IcmpSendEcho(
             _handle(), address, payload, len(payload), None, buffer, REPLY_BUFFER_SIZE, timeout_ms
         )
-    except OSError:
-        return None
+    except OSError as exc:
+        raise _IcmpUnavailable from exc
     if replies == 0:
         return None
     reply = ctypes.cast(buffer, ctypes.POINTER(_ICMP_ECHO_REPLY)).contents
@@ -129,14 +133,13 @@ def _ping_subprocess(ip: str, timeout_ms: int) -> float | None:
 
 def ping(ip: str, timeout_ms: int = 900) -> float | None:
     """Round trip time in milliseconds, or None when the host did not reply."""
-    result = _ping_ctypes(ip, timeout_ms)
-    if result is None and not hasattr(_tls, "icmp_broken"):
-        # If the ICMP API is unavailable fall back to the ping executable once.
-        try:
-            return _ping_subprocess(ip, timeout_ms)
-        except Exception:
-            _tls.icmp_broken = True
-    return result
+    if getattr(_tls, "icmp_broken", False):
+        return _ping_subprocess(ip, timeout_ms)
+    try:
+        return _ping_ctypes(ip, timeout_ms)
+    except _IcmpUnavailable:
+        _tls.icmp_broken = True
+        return _ping_subprocess(ip, timeout_ms)
 
 
 def tcp_probe(ip: str, port: int, timeout: float = 0.35) -> bool:
